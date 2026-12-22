@@ -346,19 +346,21 @@ A source with input from other people, such as GitHub issues, needs an authoriza
 
 | Risk | Response |
 | --- | --- |
-| The workflow, cluster and AI modules of Effect are unstable | Pin exact versions. Keep each integration in one folder. Run the spike tests before an upgrade. |
+| The workflow, cluster and AI modules of Effect are unstable | Pin exact versions. Keep each integration in one folder. Run the worker tests before an upgrade. |
 | An Effect upgrade changes the run tables while old runs are unfinished | Give each layout its own table prefix. Not tested yet. |
 | Segno must write its own agent loop, file tools and compaction | Start with a small set of tools and short conversations. |
-| A package does not work inside a bundle | Effect works, see [the spike](../spikes/bundle/README.md). Packages with native or WebAssembly files are not tested. |
+| A package does not work inside a bundle | Effect works, see [Spikes](#spikes). Packages with native or WebAssembly files are not tested. |
 | The price list is wrong or not available | Save the prices with each reply. The settings can set a price. |
 | A new server does not work with an old bundle | Keep the shared tables small and compatible. Stop the run with a clear reason. |
 
 ## Spikes
 
-1. pi-durable can store runs in Postgres, see [the result](../spikes/postgres-storage/README.md).
-2. A bundle runs as a separate process, see [the result](../spikes/bundle/README.md).
-3. Effect workflows can run on pi-durable, see [the result](../spikes/workflow-engine/README.md).
-4. Segno can run on Effect only, see [the result](../spikes/effect-stack/README.md).
+The code of the spikes is deleted. It is still in the history: `jj file show -r lkstouyl <path>` shows a file, and Git has the same commit as `950bfa9d`. Each folder has a README with the result.
+
+1. pi-durable can store runs in Postgres: `spikes/postgres-storage`.
+2. A bundle runs as a separate process: `spikes/bundle`.
+3. Effect workflows can run on pi-durable: `spikes/workflow-engine`.
+4. Segno can run on Effect only: `spikes/effect-stack`.
 
 Spike 4 replaced the approach of spikes 1 and 3. One system saves all state, and Segno needs no storage or engine of its own. If Effect fails later, spikes 1 and 3 show a way back.
 

@@ -8,11 +8,6 @@
     "prepare": "effect-tsgo patch --typescript --oxlint --tsrs"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.11.0",
-    "@earendil-works/pi-ai": "^1.11.0",
-    "@earendil-works/pi-durable": "^1.11.0",
-    "@earendil-works/pi-schema": "^1.11.0",
-    "@earendil-works/pi-tui": "^1.11.0",
     "@effect/platform-bun": "4.2.1",
     "@effect/sql-pg": "4.2.1",
     "effect": "4.2.1"

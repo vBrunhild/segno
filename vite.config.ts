@@ -14,7 +14,5 @@ export default defineConfig({
       // Segno builds on the unstable workflow, cluster and AI modules, and pins the Effect version.
       "effecttsgo/unstable-api-usage": "off",
     },
-    // Spikes are finished experiments that will be deleted.
-    ignorePatterns: ["spikes/**"],
   },
 });

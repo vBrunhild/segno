@@ -1,11 +1,11 @@
 ---
 # segno-6xz5p
 title: Clean up the first version and delete the spikes
-status: in-progress
+status: completed
 type: task
 priority: normal
 created_at: 2026-12-22T22:37:50Z
-updated_at: 2026-12-22T22:41:00Z
+updated_at: 2026-12-22T22:42:15Z
 parent: segno-5qu7j
 ---
 
@@ -30,4 +30,9 @@ Optional improvements:
 
 Afterwards, in one commit:
 
-- [ ] Delete spikes/ and the pi packages, and update what refers to them
+- [x] Delete spikes/ and the pi packages, and update what refers to them
+
+
+## Summary of Changes
+
+All findings of the review are fixed in two commits, and the spikes and the pi packages are deleted in a third. "Spikes" in `docs/design.md` says how to read the old code. Completed beans still name the old paths.

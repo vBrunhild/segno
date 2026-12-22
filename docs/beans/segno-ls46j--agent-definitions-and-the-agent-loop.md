@@ -9,7 +9,7 @@ updated_at: 2026-12-22T21:54:57Z
 parent: segno-5qu7j
 ---
 
-Build `Agent.make` and `ask` on `effect/ai`. See "Agents" in `docs/design.md`. Start from `spikes/effect-stack/agent.ts`.
+Build `Agent.make` and `ask` on `effect/ai`. See "Agents" in `docs/design.md`. Start from `spikes/effect-stack/agent.ts` in the history, see "Spikes" in `docs/design.md`.
 
 - [ ] Typed output, and a second try when the answer does not match the schema
 - [ ] Skills
