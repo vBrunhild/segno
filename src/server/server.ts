@@ -1,0 +1,56 @@
+import { BunHttpServer } from "@effect/platform-bun";
+import { PgClient } from "@effect/sql-pg";
+import { Effect, Layer, Redacted } from "effect";
+import { HttpRouter } from "effect/http";
+import { HttpApiBuilder } from "effect/http-api";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { Api, Authorization, Unauthorized } from "../api.ts";
+import type { Registry } from "../registry.ts";
+import { Runs } from "./runs.ts";
+import { Settings } from "./settings.ts";
+import { TablesLayer } from "./tables.ts";
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest();
+
+const authorizationLayer = (token: Redacted.Redacted) => {
+  const expected = sha256(Redacted.value(token));
+  return Layer.succeed(Authorization, {
+    bearer: (handler, { credential }) =>
+      timingSafeEqual(sha256(Redacted.value(credential)), expected)
+        ? handler
+        : Effect.fail(new Unauthorized()),
+  });
+};
+
+const RunsHandlers = HttpApiBuilder.group(
+  Api,
+  "runs",
+  Effect.fn(function* (handlers) {
+    const runs = yield* Runs;
+    return handlers.handleAll({
+      submit: ({ payload }) => runs.submit(payload),
+      list: () => runs.list,
+      get: ({ params }) => runs.get(params.id),
+    });
+  }),
+);
+
+/** The API without an HTTP server and a database, so tests can choose both. */
+export const apiLayer = (registry: Registry, token: Redacted.Redacted) =>
+  HttpRouter.serve(
+    HttpApiBuilder.layer(Api).pipe(
+      Layer.provide(RunsHandlers),
+      Layer.provide(authorizationLayer(token)),
+    ),
+  ).pipe(Layer.provide(Runs.layer(registry)), Layer.provide(TablesLayer));
+
+/** The complete server. It fails to start without a token or without Postgres. */
+export const serverLayer = (registry: Registry) =>
+  Layer.unwrap(
+    Effect.map(Settings, ({ token, databaseUrl, hostname, port }) =>
+      apiLayer(registry, token).pipe(
+        Layer.provide(PgClient.layer({ url: databaseUrl })),
+        Layer.provide(BunHttpServer.layer({ hostname, port })),
+      ),
+    ),
+  );

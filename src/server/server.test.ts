@@ -1,0 +1,216 @@
+import { BunHttpServer } from "@effect/platform-bun";
+import { PgClient } from "@effect/sql-pg";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import {
+  ConfigProvider,
+  Effect,
+  Exit,
+  Layer,
+  Redacted,
+  References,
+  Schema,
+} from "effect";
+import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpApiClient, HttpApiMiddleware } from "effect/http-api";
+import { SqlClient } from "effect/sql";
+import { Workflow } from "effect/workflow";
+import { Api, Authorization, type RunId, type Submission } from "../api.ts";
+import { makeRegistry, registerWorkflow } from "../registry.ts";
+import { startPostgres } from "../testing/postgres.ts";
+import { apiLayer, serverLayer } from "./server.ts";
+
+const TOKEN = "a-token-for-the-tests";
+
+const registry = makeRegistry({
+  workflows: [
+    registerWorkflow(
+      Workflow.make("Fix", {
+        payload: { issue: Schema.Finite },
+        idempotencyKey: ({ issue }) => String(issue),
+      }),
+      "Fixes an issue",
+    ),
+  ],
+  rules: { bug: "Fix" },
+});
+
+let postgres: Awaited<ReturnType<typeof startPostgres>>;
+beforeAll(async () => {
+  postgres = await startPostgres();
+});
+afterAll(() => postgres.stop());
+
+const connect = (token: string) =>
+  HttpApiClient.make(Api).pipe(
+    Effect.provide(
+      HttpApiMiddleware.layerClient(Authorization, ({ next, request }) =>
+        next(HttpClientRequest.bearerToken(request, token)),
+      ),
+    ),
+  );
+
+/** Runs a test against a server with its own empty database. */
+async function withServer<A, E>(
+  body: Effect.Effect<A, E, HttpClient.HttpClient | SqlClient.SqlClient>,
+): Promise<A> {
+  const database = await postgres.createDatabase();
+  const layer = apiLayer(registry, Redacted.make(TOKEN)).pipe(
+    Layer.provideMerge(PgClient.layer(database)),
+    Layer.provideMerge(BunHttpServer.layerTest),
+    Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, "None")),
+  );
+  return Effect.runPromise(Effect.provide(body, layer));
+}
+
+const submission = (changes: Partial<Submission> = {}): Submission => ({
+  requestId: crypto.randomUUID(),
+  target: { by: "kind", name: "bug" },
+  input: { issue: 1 },
+  again: false,
+  ...changes,
+});
+
+const setStatus = (id: RunId, status: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE runs SET status = ${status} WHERE id = ${id}`;
+  });
+
+test("a submitted task becomes a queued run", () =>
+  withServer(
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      const { run, created } = yield* client.runs.submit({
+        payload: submission(),
+      });
+      expect(created).toBe(true);
+      expect(run).toMatchObject({
+        workflow: "Fix",
+        attempt: 1,
+        status: "queued",
+        input: { issue: 1 },
+      });
+      expect(yield* client.runs.get({ params: { id: run.id } })).toEqual(run);
+      expect(yield* client.runs.list()).toEqual([run]);
+    }),
+  ));
+
+test("a repeated request returns the same run, even after the run failed", () =>
+  withServer(
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      const payload = submission();
+      const first = yield* client.runs.submit({ payload });
+      yield* setStatus(first.run.id, "failed");
+      const second = yield* client.runs.submit({ payload });
+      expect(second.created).toBe(false);
+      expect(second.run.id).toBe(first.run.id);
+    }),
+  ));
+
+test("tasks for the same work that arrive together start one run", () =>
+  withServer(
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      const results = yield* Effect.all(
+        Array.from({ length: 10 }, () =>
+          client.runs.submit({ payload: submission() }),
+        ),
+        { concurrency: "unbounded" },
+      );
+      expect(results.filter(({ created }) => created)).toHaveLength(1);
+      expect(new Set(results.map(({ run }) => run.id)).size).toBe(1);
+    }),
+  ));
+
+test.each([
+  { status: "suspended", again: true, attempt: 1 },
+  { status: "failed", again: false, attempt: 2 },
+  { status: "cancelled", again: false, attempt: 2 },
+  { status: "succeeded", again: false, attempt: 1 },
+  { status: "succeeded", again: true, attempt: 2 },
+])(
+  "after a $status run, again=$again gives attempt $attempt",
+  ({ status, again, attempt }) =>
+    withServer(
+      Effect.gen(function* () {
+        const client = yield* connect(TOKEN);
+        const first = yield* client.runs.submit({ payload: submission() });
+        yield* setStatus(first.run.id, status);
+        const second = yield* client.runs.submit({
+          payload: submission({ again }),
+        });
+        expect(second.run.attempt).toBe(attempt);
+        expect(second.created).toBe(attempt === 2);
+      }),
+    ),
+);
+
+test("a workflow can be named without a rule", () =>
+  withServer(
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      const { run } = yield* client.runs.submit({
+        payload: submission({ target: { by: "workflow", name: "Fix" } }),
+      });
+      expect(run.workflow).toBe("Fix");
+    }),
+  ));
+
+test("a task that cannot run is rejected with the reason", () =>
+  withServer(
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      const reject = (changes: Partial<Submission>) =>
+        Effect.flip(client.runs.submit({ payload: submission(changes) }));
+
+      expect(
+        yield* reject({ target: { by: "kind", name: "other" } }),
+      ).toMatchObject({ _tag: "NoRuleForKind", kind: "other" });
+      expect(
+        yield* reject({ target: { by: "workflow", name: "Other" } }),
+      ).toMatchObject({ _tag: "UnknownWorkflow", workflow: "Other" });
+      expect(yield* reject({ input: { issue: "one" } })).toMatchObject({
+        _tag: "InvalidInput",
+        workflow: "Fix",
+        reason: expect.stringContaining("issue"),
+      });
+      expect(yield* client.runs.list()).toEqual([]);
+    }),
+  ));
+
+test("a request without the right token is rejected", () =>
+  withServer(
+    Effect.gen(function* () {
+      const client = yield* connect("another-token");
+      const error = yield* Effect.flip(client.runs.list());
+      expect(error._tag).toBe("Unauthorized");
+      const response = yield* HttpClient.get("/runs");
+      expect(response.status).toBe(401);
+    }),
+  ));
+
+async function startError(settings: Record<string, string>): Promise<string> {
+  const exit = await Effect.runPromiseExit(
+    Effect.scoped(Layer.build(serverLayer(registry))).pipe(
+      Effect.provide(
+        ConfigProvider.layer(ConfigProvider.fromUnknown(settings)),
+      ),
+    ),
+  );
+  return Exit.isFailure(exit) ? String(exit.cause) : "started";
+}
+
+test("the server does not start without a token or without Postgres", async () => {
+  const unreachable = "postgres://segno@127.0.0.1:1/segno";
+  expect(await startError({ SEGNO_DATABASE_URL: unreachable })).toContain(
+    "SEGNO_TOKEN",
+  );
+  expect(
+    await startError({
+      SEGNO_TOKEN: TOKEN,
+      SEGNO_DATABASE_URL: unreachable,
+      SEGNO_PORT: "0",
+    }),
+  ).toContain("SqlError");
+});
