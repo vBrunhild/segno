@@ -1,6 +1,7 @@
 /** Workflows for the tests of the workers. They write what happens to the file `log`. */
 import { Schema } from "effect";
 import { Workflow } from "effect/workflow";
+import { existsSync, readFileSync } from "node:fs";
 
 const input = {
   log: Schema.String,
@@ -19,6 +20,10 @@ const idempotencyKey = ({ log }: { readonly log: string }) => log;
 
 export const TestInput = Schema.Struct(input);
 export type TestInput = typeof TestInput.Type;
+
+/** The lines of the file `log`. */
+export const readLog = (log: string) =>
+  existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
 
 /** Runs steps at the same time, waits for an approval and runs one more step. */
 export const Approve = Workflow.make("Approve", {

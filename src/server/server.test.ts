@@ -13,7 +13,7 @@ import {
 import { HttpClient } from "effect/http";
 import { SqlClient } from "effect/sql";
 import { Workflow } from "effect/workflow";
-import type { RunId, Submission } from "../api.ts";
+import { RequestId, type RunId, type Submission } from "../api.ts";
 import { makeRegistry, registerWorkflow } from "../registry.ts";
 import { connect } from "../testing/client.ts";
 import { startPostgres } from "../testing/postgres.ts";
@@ -55,7 +55,7 @@ async function withServer<A, E>(
 }
 
 const submission = (changes: Partial<Submission> = {}): Submission => ({
-  requestId: crypto.randomUUID(),
+  requestId: RequestId.make(crypto.randomUUID()),
   target: { by: "kind", name: "bug" },
   input: { issue: 1 },
   again: false,

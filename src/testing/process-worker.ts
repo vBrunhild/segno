@@ -3,7 +3,7 @@ import { Config, Effect, Layer, Schema } from "effect";
 import { MessageStorage } from "effect/cluster";
 import { SqlClient } from "effect/sql";
 import { Activity, Workflow } from "effect/workflow";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { messageStorageLayer } from "../engine.ts";
 import { runProcessWorker } from "../process-worker.ts";
 import { implementWorkflow, waitForApproval } from "../workflow.ts";
@@ -13,13 +13,11 @@ import {
   Crash,
   Fail,
   Progress,
+  readLog,
   TestInput,
 } from "./workflows.ts";
 
 const write = (log: string, line: string) => appendFileSync(log, `${line}\n`);
-
-const read = (log: string) =>
-  existsSync(log) ? readFileSync(log, "utf8").split("\n") : [];
 
 const step = (log: string, name: string, value: number) =>
   Activity.make({
@@ -52,7 +50,7 @@ const observedStorageLayer = Layer.effect(
     );
 
     write(log, "worker");
-    const worker = read(log).filter((line) => line === "worker").length;
+    const worker = readLog(log).filter((line) => line === "worker").length;
     const stepNames = new Map<string, string>();
     let writes = 0;
 
@@ -152,7 +150,7 @@ runProcessWorker(
           yield* Activity.make({
             name: `crash-${i}`,
             execute: Effect.sync(() => {
-              if (read(log).includes(`crashed ${i}`)) return;
+              if (readLog(log).includes(`crashed ${i}`)) return;
 
               write(log, `crashed ${i}`);
               process.exit(1);

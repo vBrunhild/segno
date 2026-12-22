@@ -13,6 +13,11 @@ export const RunId = Schema.String.check(Schema.isUUID()).pipe(
 );
 export type RunId = typeof RunId.Type;
 
+export const RequestId = Schema.String.check(Schema.isUUID()).pipe(
+  Schema.brand("RequestId"),
+);
+export type RequestId = typeof RequestId.Type;
+
 export const RunStatus = Schema.Literals([
   "queued",
   "running",
@@ -40,7 +45,7 @@ export type Run = typeof Run.Type;
 
 export const Submission = Schema.Struct({
   /** A retry with the same ID returns the same run. */
-  requestId: Schema.String.check(Schema.isUUID()),
+  requestId: RequestId,
 
   /** A kind goes through the rules. A workflow name skips them. */
   target: Schema.Struct({
@@ -99,7 +104,7 @@ export class ApprovalNotFound extends Schema.TaggedError<
 ) {}
 
 export class Authorization extends HttpApiMiddleware.Service<Authorization>()(
-  "segno/Authorization",
+  "segno/api/Authorization",
   {
     requiredForClient: true,
     security: { bearer: HttpApiSecurity.bearer },

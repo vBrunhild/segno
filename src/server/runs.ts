@@ -20,7 +20,9 @@ const RunRow = Schema.Struct({
   createdAt: Schema.DateTimeUtcFromDate,
 });
 
-const decodeRuns = Schema.decodeUnknownEffect(Schema.Array(RunRow));
+const decodeRunRows = Schema.decodeUnknownEffect(Schema.Array(RunRow));
+
+const decodeRuns = Effect.flatMap((rows: unknown) => decodeRunRows(rows));
 
 export class Runs extends Context.Service<
   Runs,
@@ -68,7 +70,7 @@ export class Runs extends Context.Service<
           const [received] = yield* sql`
             SELECT ${columns} FROM tasks JOIN runs ON runs.id = tasks.run_id
             WHERE tasks.request_id = ${submission.requestId}
-          `.pipe(Effect.flatMap((rows) => decodeRuns(rows)));
+          `.pipe(decodeRuns);
 
           if (received) return { run: received, created: false };
 
@@ -76,7 +78,7 @@ export class Runs extends Context.Service<
             SELECT ${columns} FROM runs
             WHERE workflow = ${workflow} AND work_key = ${workKey}
             ORDER BY attempt DESC LIMIT 1
-          `.pipe(Effect.flatMap((rows) => decodeRuns(rows)));
+          `.pipe(decodeRuns);
 
           const input = JSON.stringify(submission.input);
           const reuse = latest && !startsNewRun(latest, submission.again);
@@ -87,7 +89,7 @@ export class Runs extends Context.Service<
                 INSERT INTO runs (workflow, work_key, attempt, status, input)
                 VALUES (${workflow}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json)
                 RETURNING ${columns}
-              `.pipe(Effect.flatMap((rows) => decodeRuns(rows)));
+              `.pipe(decodeRuns);
 
           if (!run) return yield* Effect.die("INSERT returned no run");
 
@@ -103,7 +105,7 @@ export class Runs extends Context.Service<
         const get = Effect.fn("Runs.get")(function* (id: RunId) {
           const [run] =
             yield* sql`SELECT ${columns} FROM runs WHERE id = ${id}`.pipe(
-              Effect.flatMap((rows) => decodeRuns(rows)),
+              decodeRuns,
               Effect.orDie,
             );
 
@@ -130,7 +132,7 @@ export class Runs extends Context.Service<
           }),
 
           list: sql`SELECT ${columns} FROM runs ORDER BY created_at DESC, id`.pipe(
-            Effect.flatMap((rows) => decodeRuns(rows)),
+            decodeRuns,
             Effect.orDie,
           ),
 

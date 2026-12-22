@@ -2,7 +2,6 @@
   "name": "segno",
   "private": true,
   "type": "module",
-  "module": "index.ts",
   "scripts": {
     "check": "vp check",
     "fix": "vp check --fix",

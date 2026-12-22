@@ -56,7 +56,7 @@ const engineLayer = (
 /** Works on the run. Tests replace the storage to stop a worker at a chosen write. */
 export const processWorkerEngineLayer = (
   runId: RunId,
-  storage: typeof messageStorageLayer = messageStorageLayer,
+  storage: typeof messageStorageLayer,
 ) => engineLayer(runId, storage, {});
 
 /** Saves messages for the run without working on it. */

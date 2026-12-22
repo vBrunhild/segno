@@ -129,8 +129,8 @@ export function implementWorkflow<
 
       const { exit } = state.value;
       if (Exit.isSuccess(exit)) {
-        const result = (yield* encodeResult(exit.value)) as Schema.Json;
-        return { status: "succeeded", result: result ?? null };
+        const result = yield* encodeResult(exit.value);
+        return { status: "succeeded", result };
       }
 
       if (Cause.hasInterruptsOnly(exit.cause))

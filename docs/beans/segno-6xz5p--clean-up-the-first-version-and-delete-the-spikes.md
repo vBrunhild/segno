@@ -5,7 +5,7 @@ status: in-progress
 type: task
 priority: normal
 created_at: 2026-12-22T22:37:50Z
-updated_at: 2026-12-22T22:39:33Z
+updated_at: 2026-12-22T22:41:00Z
 parent: segno-5qu7j
 ---
 
@@ -21,12 +21,12 @@ Fixes:
 
 Optional improvements:
 
-- [ ] One readLog helper for the tests
-- [ ] Remove the unused storage default in src/engine.ts, and the cast and the null default in src/workflow.ts
-- [ ] Write the row decoding in src/server/runs.ts once
-- [ ] Add a RequestId brand and use the file path in the key of Authorization
-- [ ] Delete the repeated sentence in segno-068qn
-- [ ] Remove the missing index.ts from package.json
+- [x] One readLog helper for the tests
+- [x] Remove the unused storage default in src/engine.ts, and the cast and the null default in src/workflow.ts
+- [x] Write the row decoding in src/server/runs.ts once
+- [x] Add a RequestId brand and use the file path in the key of Authorization
+- [x] Delete the repeated sentence in segno-068qn
+- [x] Remove the missing index.ts from package.json
 
 Afterwards, in one commit:
 

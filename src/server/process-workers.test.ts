@@ -4,11 +4,10 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Effect, Layer, Redacted, References, Schedule } from "effect";
 import type { HttpClient } from "effect/http";
 import { SqlClient } from "effect/sql";
-import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Run, RunId } from "../api.ts";
+import { RequestId, type Run, type RunId } from "../api.ts";
 import { makeRegistry, registerWorkflow } from "../registry.ts";
 import { connect } from "../testing/client.ts";
 import { startPostgres } from "../testing/postgres.ts";
@@ -18,6 +17,7 @@ import {
   Crash,
   Fail,
   Progress,
+  readLog,
   type TestInput,
 } from "../testing/workflows.ts";
 import { apiLayer } from "./server.ts";
@@ -82,7 +82,7 @@ const submit = Effect.fn("submit")(function* (
 
   const { run } = yield* client.runs.submit({
     payload: {
-      requestId: crypto.randomUUID(),
+      requestId: RequestId.make(crypto.randomUUID()),
       target: { by: "workflow", name: workflow },
       input: kill === undefined ? { log } : { log, kill },
       again: false,
@@ -116,9 +116,6 @@ const approve = Effect.fn("approve")(function* (id: RunId) {
     payload: { approval: "merge" },
   });
 });
-
-const readLog = (log: string) =>
-  existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
 
 const count = (lines: ReadonlyArray<string>, line: string) =>
   lines.filter((other) => other === line).length;
