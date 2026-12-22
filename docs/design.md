@@ -127,10 +127,13 @@ Segno builds each workflow into a bundle with `Bun.build` and removes comments a
 
 The bundle contains the workflow, the service implementations, the agent prompts and tools, Effect, pi-durable and all other packages. Segno saves it in the database under its hash. A new run uses the current version. An unfinished run continues on its saved version.
 
+Segno also saves the version of Bun that built the bundle. If a worker runs the bundle with another version of Bun, the run shows both versions. The run still continues.
+
 These parts are not in the bundle:
 
 - The model of each agent. It is a setting, so the user can move a run away from a model that fails.
 - Secrets. The server gives them to the worker.
+- Bun itself. A bundle runs with the installed version.
 - External programs and systems, such as Git, container images and remote APIs. They can change during a run.
 
 A fix in a service does not reach unfinished runs. To use the fix, cancel the run and submit the task again.
