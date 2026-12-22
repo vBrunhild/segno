@@ -5,8 +5,8 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-12-22T21:18:13Z
-updated_at: 2026-12-22T23:18:06Z
-parent: segno-5qu7j
+updated_at: 2026-12-22T23:41:14Z
+parent: segno-3kyrb
 blocked_by:
     - segno-duefa
     - segno-5e8in

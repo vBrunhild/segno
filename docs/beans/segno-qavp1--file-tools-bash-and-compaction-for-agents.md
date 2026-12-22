@@ -3,9 +3,10 @@
 title: File tools, bash and compaction for agents
 status: draft
 type: feature
+priority: normal
 created_at: 2026-12-22T23:18:06Z
-updated_at: 2026-12-22T23:18:06Z
-parent: segno-5vtcc
+updated_at: 2026-12-22T23:41:15Z
+parent: segno-3kyrb
 blocked_by:
     - segno-lfx48
     - segno-ls46j

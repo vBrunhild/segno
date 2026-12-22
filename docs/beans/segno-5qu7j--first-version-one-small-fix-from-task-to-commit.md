@@ -1,11 +1,11 @@
 ---
 # segno-5qu7j
-title: 'Stage 1: classify email'
-status: in-progress
+title: 'Stage 2: classify email'
+status: todo
 type: epic
 priority: normal
 created_at: 2026-12-22T21:18:13Z
-updated_at: 2026-12-22T23:18:05Z
+updated_at: 2026-12-22T23:41:14Z
 ---
 
 Segno watches a Gmail inbox and sends a push message for each important email. See "Stage 1" in `docs/roadmap.md`.

@@ -1,15 +1,26 @@
 ---
 # segno-lfx48
 title: Sandbox for agent tools and drafts
-status: draft
+status: in-progress
 type: task
 priority: normal
 created_at: 2026-12-22T21:04:24Z
-updated_at: 2026-12-22T23:18:06Z
-parent: segno-6m6ti
+updated_at: 2026-12-22T23:43:26Z
+parent: segno-3kyrb
 ---
 
 Every agent with file tools or `bash` runs them in a sandbox. A draft of a workflow runs completely in a sandbox. See "Sandbox" in `docs/roadmap.md`.
 
-- [ ] Spike: can Bubblewrap do this on the host and in a Docker container? A mount of `/proc` failed in a container with the default security profile.
+- [x] Spike: can Bubblewrap do this on the host and in a Docker container? A mount of `/proc` failed in a container with the default security profile.
 - [ ] Compare with one container for each request
+
+
+- [ ] Add `bubblewrap` to `flake.nix`
+- [ ] The server creates a cgroup for the tools before it starts the worker
+- [ ] Limit memory, processes and time, each with a test
+- [ ] Test: no network, no home directory, no file outside through a symbolic link
+- [ ] Decide how to run without a mount of `/proc` in a container
+
+Spike result: use Bubblewrap directly. It works on the host inside the worker namespace. In a default Podman container it works only without `--proc`. See "Sandbox" in `docs/roadmap.md`.
+
+oh-my-pi has no released sandbox. Its closed pull request https://github.com/can1357/oh-my-pi/pull/18701 also used Bubblewrap on Linux, through Microsoft MXC. Its review found file reads that did not go through the sandbox.
