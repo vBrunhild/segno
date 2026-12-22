@@ -21,6 +21,7 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 ## Non-goals for the first version
 
 - Support for more than one user.
+- Support for operating systems other than Linux.
 - Sources other than the CLI, such as GitHub issues.
 - Workers on more than one machine. Each worker would then need its own copy of the workspace, with Git commits to move the progress.
 - A model that chooses the workflow.
@@ -222,6 +223,8 @@ The server and the workers are separate processes on one machine. They share one
 
 The user starts the server with `segno serve`. If Postgres is not available, the server does not start. Later sources connect to the server too.
 
+The server has an HTTP API with JSON, built with `effect/http-api`. The CLI uses the typed client from the same definition. HTTP over a port also works when the server runs in a container.
+
 ### Engine
 
 The engine implements the `WorkflowEngine` interface of Effect on pi-durable. Each run is one pi-durable task. The engine runs in the worker.
@@ -245,7 +248,7 @@ pi-durable has no Postgres storage. Segno implements its `Storage` interface as 
 - The tables are in a Postgres schema with a layout version, such as `runs_v1`. A new layout gets a new schema, so old bundles keep their tables.
 - A worker takes an advisory lock for its run and writes through the same connection. If it loses the connection, it can no longer write.
 
-The lock does not protect the workspace. Each worker therefore runs in its own PID namespace, so the server can stop the worker and its child processes together. A process group is not enough, because pi-durable starts each agent command in a group of its own. PID namespaces exist only on Linux.
+The lock does not protect the workspace. Each worker therefore runs in its own PID namespace, so the server can stop the worker and its child processes together. A process group is not enough, because pi-durable starts each agent command in a group of its own. PID namespaces exist only on Linux. They work in a Docker container with the default security profile, but only if the worker does not mount its own `/proc`.
 
 pi-durable fails a task after five crashes, even if the run saved a step between them. Segno raises this limit. The server counts the crashes since the last saved step, and fails the run after five.
 
@@ -256,7 +259,8 @@ Segno does not use Redis, because Postgres covers the queue and the notification
 ## Trust
 
 - The user who runs the CLI is trusted and can start any workflow.
-- The server accepts only local connections from that user.
+- Each HTTP request needs a token. The server does not start without one.
+- The server listens on `127.0.0.1` by default. In a container, the settings must change the address. Segno does not encrypt connections, so a remote CLI needs a tunnel or a proxy with TLS.
 - Workflows are trusted code. Segno does not sandbox them.
 - Agent answers are not trusted. Segno validates each answer against its schema.
 - Repository content can contain instructions that attack an agent. Each agent gets only the tools that its role needs.
@@ -292,5 +296,4 @@ The third part succeeds if:
 
 ## Open questions
 
-1. How does the CLI connect to the server?
-2. How long does Segno keep the data of ended runs and unused bundles?
+1. How long does Segno keep the data of ended runs and unused bundles?

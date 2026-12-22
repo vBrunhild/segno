@@ -19,7 +19,6 @@ const PID_NAMESPACE = [
   "--pid",
   "--fork",
   "--kill-child",
-  "--mount-proc",
 ];
 
 let postgres: Awaited<ReturnType<typeof startTemporaryPostgres>>;

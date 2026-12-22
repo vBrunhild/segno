@@ -12,16 +12,16 @@ Segno workflows use the types of Effect, and pi-durable keeps the agent conversa
 
 Yes. The engine uses only the public API of pi-durable. One run is one pi-durable task, and each step result is a memo of that task. After a wake, the workflow runs again from the start and saved steps return their result.
 
-| Test | What it proves |
-| --- | --- |
-| Stops the worker while the run waits | A waiting run needs no process, and a new worker continues it |
-| Survives a kill before and after every commit | Saved steps never run again, and the agent gets each prompt once |
-| Runs finalizers when a waiting run is cancelled | Finalizers run on cancel, but not while the run waits |
-| Fails a run after five crashes | See "What we learned" |
-| Sleeps without a worker | The worker reports when the run needs a worker again |
-| Ends a run whose approval came before the timeout | An unused timer does not block the end of a run |
-| Continues a run on its own bundle | An old run keeps the old code after the workflow changes |
-| Refuses a second worker, and stops agent commands | See "What we learned" |
+| Test                                              | What it proves                                                   |
+| ------------------------------------------------- | ---------------------------------------------------------------- |
+| Stops the worker while the run waits              | A waiting run needs no process, and a new worker continues it    |
+| Survives a kill before and after every commit     | Saved steps never run again, and the agent gets each prompt once |
+| Runs finalizers when a waiting run is cancelled   | Finalizers run on cancel, but not while the run waits            |
+| Fails a run after five crashes                    | See "What we learned"                                            |
+| Sleeps without a worker                           | The worker reports when the run needs a worker again             |
+| Ends a run whose approval came before the timeout | An unused timer does not block the end of a run                  |
+| Continues a run on its own bundle                 | An old run keeps the old code after the workflow changes         |
+| Refuses a second worker, and stops agent commands | See "What we learned"                                            |
 
 ## Files
 
@@ -38,7 +38,7 @@ nix develop --command bun test spikes/workflow-engine
 
 ## What we learned
 
-- **A process group does not contain agent commands.** pi-durable starts each command in a process group of its own. If the server kills the group of the worker, the command continues. A PID namespace (`unshare --pid --kill-child`) stops both, but only Linux has it.
+- **A process group does not contain agent commands.** pi-durable starts each command in a process group of its own. If the server kills the group of the worker, the command continues. A PID namespace (`unshare --pid --kill-child`) stops both, but only Linux has it. It also works in a Docker container with the default security profile, tested by hand with Docker 6.2.1. There, the `--mount-proc` option fails.
 - **pi-durable fails a run after five crashes.** A saved step does not reset its counter, because the run stays in the same task state. Segno must raise `restartLimit` and count crashes without progress itself.
 - **A timer must be a child task.** If the run itself sleeps until a time, its other signals expire at that time.
 - **A step that was cut off runs again.** Only a saved result stops a repeat.
