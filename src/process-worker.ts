@@ -7,14 +7,14 @@ import { RunId } from "./api.ts";
 import {
   messageStorageLayer,
   selectRunsWithWork,
-  workerEngineLayer,
+  processWorkerEngineLayer,
 } from "./engine.ts";
 import type { RunnableWorkflow, RunOutcome } from "./workflow.ts";
 
 /** Another worker still has the run. */
 export const EXIT_LOCKED = 3;
 
-const WorkerSettings = Config.all({
+const ProcessWorkerSettings = Config.all({
   runId: Config.schema(RunId, "SEGNO_RUN_ID"),
   databaseUrl: Config.Redacted("SEGNO_DATABASE_URL"),
 });
@@ -85,7 +85,7 @@ const StoredRun = Schema.Struct({
   input: Schema.Json,
 });
 
-export function runWorker(
+export function runProcessWorker(
   workflows: ReadonlyArray<RunnableWorkflow>,
   storage: typeof messageStorageLayer = messageStorageLayer,
 ): void {
@@ -111,7 +111,7 @@ export function runWorker(
     }).pipe(
       Effect.provide(
         workflow.layer.pipe(
-          Layer.provideMerge(workerEngineLayer(runId, storage)),
+          Layer.provideMerge(processWorkerEngineLayer(runId, storage)),
         ),
       ),
     );
@@ -119,7 +119,7 @@ export function runWorker(
     yield* saveOutcome(runId, outcome);
   }, Effect.scoped);
 
-  WorkerSettings.pipe(
+  ProcessWorkerSettings.pipe(
     Effect.flatMap(({ runId, databaseUrl }) =>
       work(runId).pipe(
         Effect.provide(PgClient.layer({ url: databaseUrl, maxConnections: 4 })),

@@ -12,7 +12,7 @@ import { ChildProcess } from "effect/process";
 import { SqlClient } from "effect/sql";
 import { RunId } from "../api.ts";
 import { selectRunsWithWork, selectSavedSteps } from "../engine.ts";
-import { EXIT_LOCKED } from "../worker.ts";
+import { EXIT_LOCKED } from "../process-worker.ts";
 
 const MAX_CRASHES = 5;
 
@@ -29,8 +29,8 @@ const decodeIds = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ id: RunId })),
 );
 
-export const workersLayer = (options: {
-  /** A program that calls `runWorker`. */
+export const processWorkersLayer = (options: {
+  /** A program that calls `runProcessWorker`. */
   readonly command: ReadonlyArray<string>;
   readonly databaseUrl: Redacted.Redacted;
 }) =>
@@ -44,7 +44,7 @@ export const workersLayer = (options: {
       });
 
       /** The exit code, or undefined if a signal stopped the worker. */
-      const runProcess = Effect.fn("Workers.runProcess")(function* (
+      const runProcess = Effect.fn("ProcessWorkers.runProcess")(function* (
         runId: RunId,
       ) {
         const worker = yield* ChildProcess.make(
@@ -72,7 +72,7 @@ export const workersLayer = (options: {
         );
       }, Effect.scoped);
 
-      const recordCrash = Effect.fn("Workers.recordCrash")(function* (
+      const recordCrash = Effect.fn("ProcessWorkers.recordCrash")(function* (
         runId: RunId,
       ) {
         const savedSteps = sql`(${selectSavedSteps(sql, runId)})`;
@@ -103,7 +103,7 @@ export const workersLayer = (options: {
         yield* Effect.sleep(`${crashes * 200} millis`);
       });
 
-      const supervise = Effect.fn("Workers.supervise")(function* (
+      const supervise = Effect.fn("ProcessWorkers.supervise")(function* (
         runId: RunId,
       ) {
         const started = yield* sql`
@@ -122,7 +122,7 @@ export const workersLayer = (options: {
         yield* recordCrash(runId);
       });
 
-      const startWorkers = Effect.gen(function* () {
+      const startProcessWorkers = Effect.gen(function* () {
         const rows = yield* sql`
           SELECT id FROM runs
           WHERE status IN ('queued', 'running')
@@ -140,7 +140,7 @@ export const workersLayer = (options: {
       });
 
       // Polling also finds a message that arrived while the last worker of the run was exiting.
-      yield* startWorkers.pipe(
+      yield* startProcessWorkers.pipe(
         Effect.catchCause((cause) =>
           Effect.logError("Cannot look for runs that can continue", cause),
         ),

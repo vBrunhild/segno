@@ -5,7 +5,7 @@ import { SqlClient } from "effect/sql";
 import { Activity, Workflow } from "effect/workflow";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { messageStorageLayer } from "../engine.ts";
-import { runWorker } from "../worker.ts";
+import { runProcessWorker } from "../process-worker.ts";
 import { implementWorkflow, waitForApproval } from "../workflow.ts";
 import {
   Approve,
@@ -105,7 +105,7 @@ const observedStorageLayer = Layer.effect(
   }).pipe(Effect.orDie),
 ).pipe(Layer.provide(messageStorageLayer));
 
-runWorker(
+runProcessWorker(
   [
     implementWorkflow(Approve, ({ log }) =>
       Effect.gen(function* () {

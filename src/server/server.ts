@@ -9,7 +9,7 @@ import type { Registry } from "../registry.ts";
 import { Runs } from "./runs.ts";
 import { Settings } from "./settings.ts";
 import { TablesLayer } from "./tables.ts";
-import { workersLayer } from "./workers.ts";
+import { processWorkersLayer } from "./process-workers.ts";
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest();
 
@@ -53,11 +53,11 @@ export const apiLayer = (registry: Registry, token: Redacted.Redacted) =>
 /** The complete server. It fails to start without a token or without Postgres. */
 export const serverLayer = (
   registry: Registry,
-  workerCommand: ReadonlyArray<string>,
+  processWorkerCommand: ReadonlyArray<string>,
 ) =>
   Layer.unwrap(
     Effect.map(Settings, ({ token, databaseUrl, hostname, port }) =>
-      workersLayer({ command: workerCommand, databaseUrl }).pipe(
+      processWorkersLayer({ command: processWorkerCommand, databaseUrl }).pipe(
         Layer.provideMerge(apiLayer(registry, token)),
         Layer.provide(BunServices.layer),
         Layer.provide(PgClient.layer({ url: databaseUrl })),

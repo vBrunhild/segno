@@ -46,7 +46,7 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 | Resource | Something that a run holds and that must be cleaned up, such as a checkout. |
 | Bundle | One JavaScript file with a workflow and everything that it imports. |
 | Server | The long-lived process that accepts tasks and starts workers. |
-| Worker | A process that works on one run. |
+| Process worker | A separate process that works on one run. It is not a thread. This document also calls it a worker. In code, the name is always `ProcessWorker`. |
 
 ## Main flow
 

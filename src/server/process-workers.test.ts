@@ -21,13 +21,13 @@ import {
   type TestInput,
 } from "../testing/workflows.ts";
 import { apiLayer } from "./server.ts";
-import { workersLayer } from "./workers.ts";
+import { processWorkersLayer } from "./process-workers.ts";
 
 const TOKEN = "a-token-for-the-tests";
 
-const WORKER = [
+const PROCESS_WORKER = [
   process.execPath,
-  join(import.meta.dir, "../testing/worker.ts"),
+  join(import.meta.dir, "../testing/process-worker.ts"),
 ];
 
 const registry = makeRegistry({
@@ -53,13 +53,16 @@ afterAll(async () => {
 });
 
 /** Runs a test against a server that starts workers. */
-async function withWorkers<A, E>(
+async function withProcessWorkers<A, E>(
   body: Effect.Effect<A, E, HttpClient.HttpClient | SqlClient.SqlClient>,
 ): Promise<A> {
   const { url } = await postgres.createDatabase();
   const databaseUrl = Redacted.make(url);
 
-  const layer = workersLayer({ command: WORKER, databaseUrl }).pipe(
+  const layer = processWorkersLayer({
+    command: PROCESS_WORKER,
+    databaseUrl,
+  }).pipe(
     Layer.provideMerge(apiLayer(registry, Redacted.make(TOKEN))),
     Layer.provide(BunServices.layer),
     Layer.provideMerge(PgClient.layer({ url: databaseUrl })),
@@ -135,7 +138,7 @@ function expectNoRepeatedSteps(lines: ReadonlyArray<string>) {
 test(
   "a run waits without a worker and continues after the approval",
   () =>
-    withWorkers(
+    withProcessWorkers(
       Effect.gen(function* () {
         const { id, log } = yield* submit("Approve");
 
@@ -165,7 +168,7 @@ test(
 test(
   "a run does not continue while another worker has its lock",
   () =>
-    withWorkers(
+    withProcessWorkers(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const { id, log } = yield* submit("Approve");
@@ -203,7 +206,7 @@ test(
 test(
   "a run survives a stop before and after each write",
   () =>
-    withWorkers(
+    withProcessWorkers(
       Effect.gen(function* () {
         const complete = Effect.fn(function* (kill?: TestInput["kill"]) {
           const { id, log } = yield* submit("Approve", kill);
@@ -246,7 +249,7 @@ test(
 test(
   "an approval that arrives while the worker exits is not lost",
   () =>
-    withWorkers(
+    withProcessWorkers(
       Effect.forEach(
         Array.from({ length: 24 }, (_, i) => i * 8),
         (delay) =>
@@ -272,7 +275,7 @@ test(
 test(
   "cancel stops a waiting run and runs its finalizers",
   () =>
-    withWorkers(
+    withProcessWorkers(
       Effect.gen(function* () {
         const client = yield* connect(TOKEN);
         const { id, log } = yield* submit("Approve");
@@ -296,7 +299,7 @@ test(
 test(
   "cancel stops a run that has not started",
   () =>
-    withWorkers(
+    withProcessWorkers(
       Effect.gen(function* () {
         const client = yield* connect(TOKEN);
         const { id } = yield* submit("Approve");
@@ -312,7 +315,7 @@ test(
 test(
   "an approval that the run did not ask for is rejected",
   () =>
-    withWorkers(
+    withProcessWorkers(
       Effect.gen(function* () {
         const client = yield* connect(TOKEN);
         const { id } = yield* submit("Approve");
@@ -333,7 +336,7 @@ test(
 test(
   "a failed run shows the reason",
   () =>
-    withWorkers(
+    withProcessWorkers(
       Effect.gen(function* () {
         const { id } = yield* submit("Fail");
         const run = yield* waitFor(id, ...ended);
@@ -348,7 +351,7 @@ test(
 test(
   "a run fails after five crashes without a saved step",
   () =>
-    withWorkers(
+    withProcessWorkers(
       Effect.gen(function* () {
         const { id, log } = yield* submit("Crash");
         const run = yield* waitFor(id, ...ended);
@@ -364,7 +367,7 @@ test(
 test(
   "crashes between saved steps do not fail a run",
   () =>
-    withWorkers(
+    withProcessWorkers(
       Effect.gen(function* () {
         const { id, log } = yield* submit("Progress");
 
@@ -378,7 +381,7 @@ test(
 test(
   "the commands of a worker stop with the worker",
   () =>
-    withWorkers(
+    withProcessWorkers(
       Effect.gen(function* () {
         const { id, log } = yield* submit("Background");
         yield* waitFor(id, "failed");
