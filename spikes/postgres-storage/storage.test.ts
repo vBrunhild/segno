@@ -14,58 +14,20 @@ import {
   type StorageWrite,
 } from "@earendil-works/pi-durable";
 import { registerStorageConformance } from "@earendil-works/pi-durable/testing";
-import { SQL } from "bun";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import type { SQL } from "bun";
 import { PostgresStorage, RunLocked } from "./storage.ts";
-import { createRunTables } from "./tables.ts";
+import { startTemporaryPostgres } from "./temporary-postgres.ts";
 
-let directory: string;
-let server: Bun.Subprocess;
+let postgres: Awaited<ReturnType<typeof startTemporaryPostgres>>;
 let options: SQL.Options;
 let admin: SQL;
 
 beforeAll(async () => {
-  directory = await mkdtemp(join(tmpdir(), "segno-pg-"));
-  const data = join(directory, "data");
-  await Bun.$`initdb -D ${data} --username=segno --auth=trust --encoding=UTF8 --no-sync`.quiet();
-  server = Bun.spawn(
-    [
-      "postgres",
-      "-D",
-      data,
-      "-k",
-      directory,
-      "-c",
-      "listen_addresses=",
-      "-c",
-      "fsync=off",
-    ],
-    { stdout: "ignore", stderr: "ignore" },
-  );
-  while (
-    (await Bun.$`pg_isready -h ${directory}`.quiet().nothrow()).exitCode !== 0
-  ) {
-    if (server.exitCode !== null) throw new Error("postgres stopped");
-    await Bun.sleep(50);
-  }
-  options = {
-    adapter: "postgres",
-    path: join(directory, ".s.PGSQL.5432"),
-    username: "segno",
-    database: "postgres",
-  };
-  admin = new SQL({ ...options, max: 1 });
-  await createRunTables(admin);
+  postgres = await startTemporaryPostgres();
+  ({ options, admin } = postgres);
 }, 30_000);
 
-afterAll(async () => {
-  await admin?.close();
-  server?.kill("SIGINT");
-  await server?.exited;
-  await rm(directory, { recursive: true, force: true });
-});
+afterAll(() => postgres?.stop());
 
 const newRunId = () => crypto.randomUUID();
 const conversation: StorageWrite = {

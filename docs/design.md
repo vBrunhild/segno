@@ -245,7 +245,9 @@ pi-durable has no Postgres storage. Segno implements its `Storage` interface as 
 - The tables are in a Postgres schema with a layout version, such as `runs_v1`. A new layout gets a new schema, so old bundles keep their tables.
 - A worker takes an advisory lock for its run and writes through the same connection. If it loses the connection, it can no longer write.
 
-The lock does not protect the workspace. Each worker therefore runs in its own process group or cgroup, so the server can stop the worker and its child processes together.
+The lock does not protect the workspace. Each worker therefore runs in its own PID namespace, so the server can stop the worker and its child processes together. A process group is not enough, because pi-durable starts each agent command in a group of its own. PID namespaces exist only on Linux.
+
+pi-durable fails a task after five crashes, even if the run saved a step between them. Segno raises this limit. The server counts the crashes since the last saved step, and fails the run after five.
 
 Segno uses ParadeDB as its Postgres server. The first version uses only standard Postgres features. Search over old conversations can use ParadeDB later.
 
@@ -265,7 +267,7 @@ A source with input from other people, such as GitHub issues, needs an authoriza
 
 | Risk | Response |
 | --- | --- |
-| `effect/workflow` does not fit pi-durable | Test it with the spike. If it fails, keep the Effect types and write a smaller step API. |
+| `effect/workflow` does not fit pi-durable | It fits, see [the spike](../spikes/workflow-engine/README.md). Both APIs can change, so pin exact versions and run the spike tests before an upgrade. |
 | A package does not work inside a bundle | Effect and pi-durable work, see [the spike](../spikes/bundle/README.md). Packages with native or WebAssembly files are not tested. |
 | `effect/workflow` is unstable and pi-durable is experimental | Pin exact versions. Keep each integration in one folder. |
 | `PostgresStorage` breaks when pi-durable changes | Run the storage test suite of pi-durable at each upgrade. |
@@ -277,7 +279,7 @@ The spike has three parts, in this order:
 
 1. `PostgresStorage` passes the storage test suite of pi-durable. Done, see [the result](../spikes/postgres-storage/README.md).
 2. A bundle with Effect and pi-durable runs as a separate process. Done, see [the result](../spikes/bundle/README.md).
-3. A workflow with three steps and one fake agent survives a stop before and after each save.
+3. A workflow with steps and one fake agent survives a stop before and after each save. Done, see [the result](../spikes/workflow-engine/README.md).
 
 The third part succeeds if:
 

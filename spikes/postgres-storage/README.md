@@ -26,7 +26,8 @@ Yes. `PostgresStorage` passes the storage test suite of pi-durable. The other te
 
 - `tables.ts`: creates the `runs_v1` schema.
 - `storage.ts`: `PostgresStorage`. It uses one connection for the lock, the reads and the writes, and runs one operation at a time.
-- `storage.test.ts`: the tests. They start a temporary Postgres server.
+- `temporary-postgres.ts`: starts a temporary Postgres server for the tests. Spike 3 uses it too.
+- `storage.test.ts`: the tests.
 
 Run the tests from the root of the repository:
 
