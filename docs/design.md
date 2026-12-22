@@ -76,7 +76,7 @@ The rules read only `kind`. The input schema of the chosen workflow validates `i
 
 Workflows use Effect and its `effect/workflow` module. The type `Effect<Success, Error, Requirements>` declares the output, the expected errors and the dependencies.
 
-This example shows the intended style. `Resource` and `Agent` are parts of Segno that do not exist yet. `waitForApproval` is in `src/workflow.ts`.
+This example shows the intended style. `Resource` and `Agent` are parts of Segno that do not exist yet. `implementWorkflow` and `waitForApproval` are in `src/workflow.ts`.
 
 ```ts
 const FixIssue = Workflow.make("FixIssue", {
@@ -86,7 +86,7 @@ const FixIssue = Workflow.make("FixIssue", {
   idempotencyKey: ({ repo, issue }) => `${repo}#${issue}`,
 });
 
-const FixIssueLive = FixIssue.toLayer(Effect.fn(function* (input) {
+const FixIssueLive = implementWorkflow(FixIssue, Effect.fn(function* (input) {
   const checkout = yield* Resource.acquire(Checkout, { repo: input.repo });
   const fix = yield* Fixer.ask({
     name: "fix",

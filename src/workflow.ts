@@ -133,10 +133,10 @@ export function implementWorkflow<
         return { status: "succeeded", result: result ?? null };
       }
 
-      return {
-        status: Cause.hasInterruptsOnly(exit.cause) ? "cancelled" : "failed",
-        failure: Cause.pretty(exit.cause),
-      };
+      if (Cause.hasInterruptsOnly(exit.cause))
+        return { status: "cancelled", failure: "The run was cancelled" };
+
+      return { status: "failed", failure: Cause.pretty(exit.cause) };
     }, Effect.orDie),
   };
 }

@@ -29,6 +29,10 @@ const decodeIds = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ id: RunId })),
 );
 
+const decodeCrashes = Schema.decodeUnknownEffect(
+  Schema.Tuple([Schema.Struct({ crashes: Schema.Int })]),
+);
+
 export const processWorkersLayer = (options: {
   /** A program that calls `runProcessWorker`. */
   readonly command: ReadonlyArray<string>;
@@ -74,21 +78,25 @@ export const processWorkersLayer = (options: {
 
       const recordCrash = Effect.fn("ProcessWorkers.recordCrash")(function* (
         runId: RunId,
+        exitCode: number | undefined,
       ) {
         const savedSteps = sql`(${selectSavedSteps(sql, runId)})`;
 
         // A saved step is progress, so the count starts again.
-        const [run] = yield* sql<{ crashes: number }>`
+        const [{ crashes }] = yield* sql`
           UPDATE runs
           SET crashes = CASE WHEN ${savedSteps} > saved_steps THEN 1 ELSE crashes + 1 END,
               saved_steps = ${savedSteps}
           WHERE id = ${runId}
           RETURNING crashes
-        `;
-        const crashes = run?.crashes ?? 0;
+        `.pipe(Effect.flatMap((rows) => decodeCrashes(rows)));
 
         yield* Effect.logWarning("Worker crashed").pipe(
-          Effect.annotateLogs({ runId, crashes }),
+          Effect.annotateLogs({
+            runId,
+            crashes,
+            exitCode: exitCode ?? "none, stopped by a signal",
+          }),
         );
 
         if (crashes >= MAX_CRASHES) {
@@ -119,7 +127,7 @@ export const processWorkersLayer = (options: {
         // A worker of a previous server can still have the run. Wait for it.
         if (code === EXIT_LOCKED) return yield* Effect.sleep("1 second");
 
-        yield* recordCrash(runId);
+        yield* recordCrash(runId, code);
       });
 
       const startProcessWorkers = Effect.gen(function* () {
@@ -132,7 +140,9 @@ export const processWorkersLayer = (options: {
         for (const { id } of yield* decodeIds(rows)) {
           const supervised = supervise(id).pipe(
             Effect.catchCause((cause) =>
-              Effect.logError("Cannot supervise the worker", cause),
+              Effect.logError("Cannot supervise the worker", cause).pipe(
+                Effect.annotateLogs({ runId: id }),
+              ),
             ),
           );
           yield* FiberMap.run(workers, id, supervised, { onlyIfMissing: true });

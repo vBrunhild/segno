@@ -283,7 +283,9 @@ test(
 
         yield* client.runs.cancel({ params: { id } });
 
-        expect((yield* waitFor(id, ...ended)).status).toBe("cancelled");
+        const run = yield* waitFor(id, ...ended);
+        expect(run.status).toBe("cancelled");
+        expect(run.failure).toBe("The run was cancelled");
         expect(count(readLog(log), "cleaned")).toBe(1);
         expect(readLog(log)).not.toContain("ran d");
 

@@ -19,6 +19,10 @@ const ProcessWorkerSettings = Config.all({
   databaseUrl: Config.Redacted("SEGNO_DATABASE_URL"),
 });
 
+const decodeLock = Schema.decodeUnknownEffect(
+  Schema.Tuple([Schema.Struct({ locked: Schema.Boolean })]),
+);
+
 // The worker is process 1 of its PID namespace. The kernel ignores a SIGKILL that process 1
 // sends to itself, so a worker that must stop calls process.exit.
 const exit = (code: number) => Effect.sync(() => process.exit(code));
@@ -28,16 +32,21 @@ const holdLock = Effect.fn("holdLock")(function* (runId: RunId) {
   const sql = yield* SqlClient.SqlClient;
   const connection = yield* sql.reserve;
 
-  const [row] = yield* connection.execute(
+  const rows = yield* connection.execute(
     "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked",
     [`segno/run/${runId}`],
     undefined,
   );
-  if (!row.locked) return yield* exit(EXIT_LOCKED);
+  const [{ locked }] = yield* decodeLock(rows);
+  if (!locked) return yield* exit(EXIT_LOCKED);
 
   yield* connection.execute("SELECT 1", [], undefined).pipe(
     Effect.repeat(Schedule.spaced("1 second")),
-    Effect.catch(() => exit(1)),
+    Effect.catch((error) =>
+      Effect.logError("Lost the lock of the run", error).pipe(
+        Effect.andThen(exit(1)),
+      ),
+    ),
     Effect.forkScoped,
   );
 });

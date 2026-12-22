@@ -15,6 +15,7 @@ import type { RunId } from "./api.ts";
 
 /** Change the version if an Effect upgrade changes the tables. */
 const TABLES = { prefix: "runs_v1" };
+const MESSAGES = `${TABLES.prefix}_messages`;
 
 /** Creates the tables for steps and signals. */
 export const engineTablesLayer = SqlMessageStorage.layerMigrations(TABLES);
@@ -64,13 +65,13 @@ export const clientEngineLayer = (runId: RunId) =>
 
 /** Runs with a message that a worker can handle now. Reads a private table of Effect. */
 export const selectRunsWithWork = (sql: SqlClient.SqlClient) => sql`
-  SELECT entity_id FROM runs_v1_messages
+  SELECT entity_id FROM ${sql(MESSAGES)}
   WHERE NOT processed
     AND (deliver_at IS NULL OR deliver_at <= extract(epoch FROM clock_timestamp()) * 1000)
 `;
 
 /** Grows with each saved step of the run. Reads a private table of Effect. */
 export const selectSavedSteps = (sql: SqlClient.SqlClient, runId: RunId) => sql`
-  SELECT count(*)::int FROM runs_v1_messages
+  SELECT count(*)::int FROM ${sql(MESSAGES)}
   WHERE entity_id = ${runId} AND tag = 'activity' AND processed
 `;
