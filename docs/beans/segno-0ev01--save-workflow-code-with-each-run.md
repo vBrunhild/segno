@@ -5,7 +5,8 @@ status: draft
 type: feature
 priority: normal
 created_at: 2026-12-22T19:18:07Z
-updated_at: 2026-12-22T19:55:07Z
+updated_at: 2026-12-22T23:18:06Z
+parent: segno-ub3ly
 blocked_by:
     - segno-98hb0
 ---

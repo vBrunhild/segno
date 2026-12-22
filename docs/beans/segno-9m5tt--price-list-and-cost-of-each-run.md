@@ -3,8 +3,10 @@
 title: Price list and cost of each run
 status: todo
 type: task
+priority: normal
 created_at: 2026-12-22T21:04:24Z
-updated_at: 2026-12-22T21:04:24Z
+updated_at: 2026-12-22T23:18:06Z
+parent: segno-ub3ly
 ---
 
 Download prices from `https://models.dev/api.json` each day. See "Cost limit" in `docs/design.md`.

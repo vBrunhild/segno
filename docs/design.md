@@ -1,6 +1,6 @@
 # Segno design
 
-Status: draft. Four spikes tested the main risks, see [Spikes](#spikes).
+Status: draft. Four spikes tested the main risks, see [Spikes](#spikes). [The roadmap](roadmap.md) says when each part is built.
 
 ## Problem
 
@@ -14,7 +14,7 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 - Write a workflow as a script that hands work between agents and code.
 - Declare the input, output, errors and dependencies of each workflow in its types.
 - Continue every run after a crash or a restart.
-- Choose the workflow for a task with rules.
+- Choose the workflow for a free-text task with a router that is itself a workflow.
 - Let each workflow decide where a person must approve.
 - Test a workflow with fake agents and fake services.
 
@@ -22,7 +22,7 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 
 - Support for more than one user.
 - Support for operating systems other than Linux.
-- Sources other than the CLI, such as GitHub issues.
+- Sources other than the CLI and Gmail, such as GitHub issues.
 - Workers on more than one machine. Each worker would then need its own copy of the checkout, with Git commits to move the progress.
 - A model that chooses the workflow.
 - An agent that writes workflows.
@@ -32,9 +32,9 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 
 | Term | Meaning |
 | --- | --- |
-| Source | Where tasks come from. The first source is the CLI. |
-| Task | One request for work. It has a kind and a typed input. |
-| Router | The rules that choose a workflow for a task. |
+| Source | Where tasks come from. The first sources are the CLI and Gmail. |
+| Task | One request for work. It names a workflow and has a typed input. |
+| Router | A workflow that reads free text and chooses the workflow for it. |
 | Workflow | A named, versioned TypeScript program with typed input, output and errors. |
 | Registry | The list of workflows that the router can choose. |
 | Run | One execution of a workflow for one task. |
@@ -50,8 +50,8 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 
 ## Main flow
 
-1. The user submits a task with the CLI. The CLI sends it to the server.
-2. If the user named a workflow, Segno uses it. If not, the router chooses one from the task kind. If no rule matches, Segno rejects the task and shows the reason.
+1. A source sends a task to the server, for example the CLI or the Gmail source.
+2. The task names its workflow. Free text goes to the router workflow, which starts another run. If the workflow does not exist, Segno rejects the task and shows the reason.
 3. Segno validates the task input against the input schema of the workflow.
 4. Segno saves a new run with the workflow name, the workflow version and the input.
 5. When a place is free, the server starts a worker with the bundle of the run.
@@ -61,16 +61,29 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 
 ## Tasks and routing
 
-A task has two fields:
+A task names its workflow:
 
 ```ts
 {
-  kind: "fix-issue",
+  workflow: "FixIssue",
   input: { repo: "segno", issue: 12 }
 }
 ```
 
-The rules read only `kind`. The input schema of the chosen workflow validates `input`. A task that names its workflow directly does not need a `kind`.
+The input schema of the workflow validates `input`. Segno saves the source of each task.
+
+There are no routing rules. A source that knows what it sends names the workflow, for example `ClassifyEmail` for each new email.
+
+Free text goes to the `Route` workflow. It uses `decide` with the names and descriptions of the workflows, and then starts a run.
+
+### Decisions
+
+`decide` answers a typed question in two stages:
+
+1. A cheap decision model answers with a confidence. The first one is Jev.
+2. If the confidence is below the limit of the question, a language model or an agent decides.
+
+The answer is a saved step. It contains the confidence and the model that decided.
 
 ## Workflows
 
@@ -108,7 +121,7 @@ const FixIssueLive = implementWorkflow(FixIssue, Effect.fn(function* (input) {
 
 A workflow does not need a directory. For example, a workflow can read a calendar and send a summary by email.
 
-Each workflow in the registry has a name, a version, a description and an input schema. A rule maps a task kind to a workflow name. The description is for the user now, and for a model router later.
+Each workflow in the registry has a name, a version, a description and an input schema. The router and the user choose a workflow by its description.
 
 ### Rules for workflow authors
 
@@ -275,7 +288,7 @@ The server and the workers are separate processes on one machine. They share one
 | Part | Responsibility |
 | --- | --- |
 | CLI | Sends commands to the server and shows runs |
-| Server | Accepts tasks and approvals, chooses the workflow, builds bundles, starts workers, starts cleanup |
+| Server | Accepts tasks and approvals, watches sources, builds bundles, starts workers, starts cleanup |
 | Worker | Runs one bundle: the workflow, its services, its agents and Effect |
 | Postgres | Holds tasks, the queue, runs, messages, resource records, bundles, step results and prices |
 
@@ -291,7 +304,7 @@ The server has no workflow code. To approve or cancel a run, it registers a stub
 
 Effect ignores a cancel for a run that has not started, and reports no error. The server therefore also saves the cancel in the `runs` table, and the worker reads it after the start.
 
-Workflows use service interfaces, so tests can replace each service with a fake. Workflows define their data with the `Schema` module of Effect.
+Each external service has an interface, a real implementation and a fake. Unit tests and drafts of workflows use the fakes. See "Services" in [the coding guidelines](coding.md). Workflows define their data with the `Schema` module of Effect.
 
 ### Server and workers
 
@@ -335,12 +348,12 @@ Segno does not use Redis, because Postgres covers the queue and the notification
 - The user who runs the CLI is trusted and can start any workflow.
 - Each HTTP request needs a token. The server does not start without one.
 - The server listens on `127.0.0.1` by default. In a container, the settings must change the address. Segno does not encrypt connections, so a remote CLI needs a tunnel or a proxy with TLS.
-- Workflows are trusted code. Segno does not sandbox them.
+- A live workflow is trusted code, because the user approved it. A draft is not trusted and runs only in a sandbox.
 - Agent answers are not trusted. Segno validates each answer against its schema. If an agent reads text from other people, such as an email, code decides who gets the result.
 - Repository content can contain instructions that attack an agent. Each agent gets only the tools that its role needs.
-- A directory is not a security boundary. An agent with `bash` can read and change everything that the worker can. The file tools reject paths outside the directory, also through symbolic links.
+- A directory is not a security boundary. The file tools and `bash` of an agent therefore always run in a sandbox, see [the roadmap](roadmap.md#sandbox). The file tools also reject paths outside the directory, also through symbolic links.
 
-A source with input from other people, such as GitHub issues, needs an authorization rule and a sandbox for `bash` before Segno supports it.
+A source with input from other people, such as GitHub issues, needs an authorization rule before Segno supports it. An email can start only `ClassifyEmail`.
 
 ## Risks
 

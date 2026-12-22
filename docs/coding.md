@@ -86,7 +86,7 @@ sql`SELECT workflow FROM runs WHERE id = ${id}`; // sends: ... WHERE id = $1
 
 **Keep failures the caller can act on in the error type.** Turn the others, such as a lost database connection, into defects with `Effect.orDie`.
 
-**Throw only for mistakes in our own setup that must stop the program at the start**, such as a rule that names a missing workflow.
+**Throw only for mistakes in our own setup that must stop the program at the start**, such as two workflows with the same name.
 
 ## Services
 
@@ -95,6 +95,16 @@ sql`SELECT workflow FROM runs WHERE id = ${id}`; // sends: ... WHERE id = $1
 - The identifier contains the path of the file, for example `"segno/server/Runs"`.
 - The implementation is a static `layer` on the class.
 - Build small layers and combine them with `Layer.provide`. Use `Layer.provideMerge` only if the result must also expose the dependency.
+
+**Give each external service an interface and two implementations.** This holds for each service or integration outside Segno, such as Gmail, ntfy or Jev.
+
+- The interface uses the words of Segno, not of the vendor: `Notifier`, not `Ntfy`. It has only the functions that a workflow needs.
+- The real implementation is one layer. Only this layer knows the vendor.
+- The fake implementation is another layer, in the same folder. Unit tests and drafts of workflows use it. It has no network access, needs no secret, and records what it was asked to do.
+- Both return the same typed errors, and a test can make the fake fail.
+- Run the same contract tests on both. The fake runs in `bun test`. The real one runs with a separate command, because it needs an account.
+
+Do not write a fake for Postgres. Tests use a temporary Postgres server, because its locks and transactions are part of what we test.
 
 **Manage live resources with `Effect.acquireRelease` or a scoped layer**, for example connections and child processes. [package] Directories and locks that belong to a run are different, because they must survive a restart. See "Resources" in `design.md`.
 

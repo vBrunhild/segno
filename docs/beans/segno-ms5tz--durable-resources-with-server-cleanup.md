@@ -5,7 +5,8 @@ status: draft
 type: feature
 priority: normal
 created_at: 2026-12-22T19:04:01Z
-updated_at: 2026-12-22T21:54:57Z
+updated_at: 2026-12-22T23:18:06Z
+parent: segno-5vtcc
 blocked_by:
     - segno-1p9sz
     - segno-98hb0

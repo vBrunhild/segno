@@ -1,13 +1,13 @@
 ---
 # segno-5qu7j
-title: 'First version: one small fix from task to commit'
+title: 'Stage 1: classify email'
 status: in-progress
 type: epic
 priority: normal
 created_at: 2026-12-22T21:18:13Z
-updated_at: 2026-12-22T21:18:20Z
+updated_at: 2026-12-22T23:18:05Z
 ---
 
-The user submits a small fix in Segno itself. An agent makes the change in its own checkout, the checks run, the user approves, and Segno commits to a branch.
+Segno watches a Gmail inbox and sends a push message for each important email. See "Stage 1" in `docs/roadmap.md`.
 
-Not in this version: saved bundles, the cost limit and the worker limit. Until then, use a cheap model and a low turn limit.
+It replaces the small fix as the first version, because it needs no checkout, file tools or agent loop. The small fix is now in stage 5.
