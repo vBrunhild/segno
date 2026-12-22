@@ -10,12 +10,12 @@ import {
   References,
   Schema,
 } from "effect";
-import { HttpClient, HttpClientRequest } from "effect/http";
-import { HttpApiClient, HttpApiMiddleware } from "effect/http-api";
+import { HttpClient } from "effect/http";
 import { SqlClient } from "effect/sql";
 import { Workflow } from "effect/workflow";
-import { Api, Authorization, type RunId, type Submission } from "../api.ts";
+import type { RunId, Submission } from "../api.ts";
 import { makeRegistry, registerWorkflow } from "../registry.ts";
+import { connect } from "../testing/client.ts";
 import { startPostgres } from "../testing/postgres.ts";
 import { apiLayer, serverLayer } from "./server.ts";
 
@@ -40,22 +40,13 @@ beforeAll(async () => {
 });
 afterAll(() => postgres.stop());
 
-const connect = (token: string) =>
-  HttpApiClient.make(Api).pipe(
-    Effect.provide(
-      HttpApiMiddleware.layerClient(Authorization, ({ next, request }) =>
-        next(HttpClientRequest.bearerToken(request, token)),
-      ),
-    ),
-  );
-
 /** Runs a test against a server with its own empty database. */
 async function withServer<A, E>(
   body: Effect.Effect<A, E, HttpClient.HttpClient | SqlClient.SqlClient>,
 ): Promise<A> {
-  const database = await postgres.createDatabase();
+  const { url } = await postgres.createDatabase();
   const layer = apiLayer(registry, Redacted.make(TOKEN)).pipe(
-    Layer.provideMerge(PgClient.layer(database)),
+    Layer.provideMerge(PgClient.layer({ url: Redacted.make(url) })),
     Layer.provideMerge(BunHttpServer.layerTest),
     Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, "None")),
   );
@@ -214,7 +205,7 @@ test("a request without the right token is rejected", () =>
 
 async function startError(settings: Record<string, string>): Promise<string> {
   const exit = await Effect.runPromiseExit(
-    Effect.scoped(Layer.build(serverLayer(registry))).pipe(
+    Effect.scoped(Layer.build(serverLayer(registry, ["false"]))).pipe(
       Effect.provide(
         ConfigProvider.layer(ConfigProvider.fromUnknown(settings)),
       ),

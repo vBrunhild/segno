@@ -2,15 +2,18 @@
 import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import {
+  ApprovalNotFound,
   type InvalidInput,
   type NoRuleForKind,
   Run,
+  RunEnded,
   type RunId,
   RunNotFound,
   type Submission,
   type UnknownWorkflow,
 } from "../api.ts";
 import type { Registry } from "../registry.ts";
+import { sendApproval, sendCancel } from "./messages.ts";
 
 const RunRow = Schema.Struct({
   ...Run.fields,
@@ -34,6 +37,14 @@ export class Runs extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<Run>>;
 
     get(id: RunId): Effect.Effect<Run, RunNotFound>;
+
+    approve(
+      id: RunId,
+      approval: string,
+    ): Effect.Effect<void, RunNotFound | RunEnded | ApprovalNotFound>;
+
+    /** Returns when the request is saved. A worker then runs the finalizers. */
+    cancel(id: RunId): Effect.Effect<void, RunNotFound | RunEnded>;
   }
 >()("segno/server/Runs") {
   static readonly layer = (registry: Registry) =>
@@ -43,7 +54,7 @@ export class Runs extends Context.Service<
         const sql = yield* SqlClient.SqlClient;
 
         const columns = sql.literal(
-          `runs.id, runs.workflow, runs.attempt, runs.status, runs.input, runs.created_at AS "createdAt"`,
+          `runs.id, runs.workflow, runs.attempt, runs.status, runs.input, runs.result, runs.failure, runs.created_at AS "createdAt"`,
         );
 
         const save = Effect.fn("Runs.save")(function* (
@@ -89,6 +100,24 @@ export class Runs extends Context.Service<
           return { run, created: !reuse };
         });
 
+        const get = Effect.fn("Runs.get")(function* (id: RunId) {
+          const [run] =
+            yield* sql`SELECT ${columns} FROM runs WHERE id = ${id}`.pipe(
+              Effect.flatMap((rows) => decodeRuns(rows)),
+              Effect.orDie,
+            );
+
+          return run ?? (yield* new RunNotFound({ id }));
+        });
+
+        const getActive = Effect.fn("Runs.getActive")(function* (id: RunId) {
+          const run = yield* get(id);
+          if (hasEnded(run))
+            return yield* new RunEnded({ id, status: run.status });
+
+          return run;
+        });
+
         return Runs.of({
           submit: Effect.fn("Runs.submit")(function* (submission) {
             const workflow = yield* registry.resolve(submission.target);
@@ -105,19 +134,43 @@ export class Runs extends Context.Service<
             Effect.orDie,
           ),
 
-          get: Effect.fn("Runs.get")(function* (id) {
-            const [run] =
-              yield* sql`SELECT ${columns} FROM runs WHERE id = ${id}`.pipe(
-                Effect.flatMap((rows) => decodeRuns(rows)),
+          get,
+
+          approve: Effect.fn("Runs.approve")(function* (id, approval) {
+            const run = yield* getActive(id);
+
+            const requests =
+              yield* sql`SELECT 1 FROM approvals WHERE run_id = ${id} AND name = ${approval}`.pipe(
                 Effect.orDie,
               );
+            if (requests.length === 0)
+              return yield* new ApprovalNotFound({ id, approval });
 
-            return run ?? (yield* new RunNotFound({ id }));
+            yield* sendApproval(run, approval).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+            );
+          }),
+
+          cancel: Effect.fn("Runs.cancel")(function* (id) {
+            const run = yield* getActive(id);
+
+            // The engine ignores a cancel for a run that it has not started. The worker reads this
+            // after the start, so one of the two always arrives.
+            yield* sql`UPDATE runs SET cancel_requested = true WHERE id = ${id}`.pipe(
+              Effect.orDie,
+            );
+
+            yield* sendCancel(run).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+            );
           }),
         });
       }),
     );
 }
+
+const hasEnded = ({ status }: Run): boolean =>
+  status === "succeeded" || status === "failed" || status === "cancelled";
 
 function startsNewRun(latest: Run, again: boolean): boolean {
   switch (latest.status) {

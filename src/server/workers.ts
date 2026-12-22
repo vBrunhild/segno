@@ -1,0 +1,151 @@
+/** Starts a worker for each run that can continue. */
+import {
+  Config,
+  Effect,
+  FiberMap,
+  Layer,
+  Redacted,
+  Schedule,
+  Schema,
+} from "effect";
+import { ChildProcess } from "effect/process";
+import { SqlClient } from "effect/sql";
+import { RunId } from "../api.ts";
+import { selectRunsWithWork, selectSavedSteps } from "../engine.ts";
+import { EXIT_LOCKED } from "../worker.ts";
+
+const MAX_CRASHES = 5;
+
+/** The namespace ends with the worker, and the kernel then stops all commands in it. */
+const NAMESPACE = [
+  "--user",
+  "--map-current-user",
+  "--pid",
+  "--fork",
+  "--kill-child",
+];
+
+const decodeIds = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ id: RunId })),
+);
+
+export const workersLayer = (options: {
+  /** A program that calls `runWorker`. */
+  readonly command: ReadonlyArray<string>;
+  readonly databaseUrl: Redacted.Redacted;
+}) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const workers = yield* FiberMap.make<RunId>();
+      const { PATH, HOME } = yield* Config.all({
+        PATH: Config.String("PATH"),
+        HOME: Config.String("HOME"),
+      });
+
+      /** The exit code, or undefined if a signal stopped the worker. */
+      const runProcess = Effect.fn("Workers.runProcess")(function* (
+        runId: RunId,
+      ) {
+        const worker = yield* ChildProcess.make(
+          "unshare",
+          [...NAMESPACE, ...options.command],
+          {
+            // The worker does not get the token of the server.
+            env: {
+              PATH,
+              HOME,
+              SEGNO_RUN_ID: runId,
+              SEGNO_DATABASE_URL: options.databaseUrl,
+            },
+            stdin: "ignore",
+            stdout: "inherit",
+            stderr: "inherit",
+            // unshare blocks SIGTERM while it waits.
+            killSignal: "SIGKILL",
+          },
+        );
+
+        return yield* worker.exitCode.pipe(
+          Effect.map((code) => Number(code)),
+          Effect.orElseSucceed(() => undefined),
+        );
+      }, Effect.scoped);
+
+      const recordCrash = Effect.fn("Workers.recordCrash")(function* (
+        runId: RunId,
+      ) {
+        const savedSteps = sql`(${selectSavedSteps(sql, runId)})`;
+
+        // A saved step is progress, so the count starts again.
+        const [run] = yield* sql<{ crashes: number }>`
+          UPDATE runs
+          SET crashes = CASE WHEN ${savedSteps} > saved_steps THEN 1 ELSE crashes + 1 END,
+              saved_steps = ${savedSteps}
+          WHERE id = ${runId}
+          RETURNING crashes
+        `;
+        const crashes = run?.crashes ?? 0;
+
+        yield* Effect.logWarning("Worker crashed").pipe(
+          Effect.annotateLogs({ runId, crashes }),
+        );
+
+        if (crashes >= MAX_CRASHES) {
+          yield* sql`
+            UPDATE runs
+            SET status = 'failed', failure = ${`The worker crashed ${crashes} times without saving a step`}
+            WHERE id = ${runId}
+          `;
+          return;
+        }
+
+        yield* Effect.sleep(`${crashes * 200} millis`);
+      });
+
+      const supervise = Effect.fn("Workers.supervise")(function* (
+        runId: RunId,
+      ) {
+        const started = yield* sql`
+          UPDATE runs SET status = 'running'
+          WHERE id = ${runId} AND status IN ('queued', 'running', 'suspended')
+          RETURNING id
+        `;
+        if (started.length === 0) return;
+
+        const code = yield* runProcess(runId);
+        if (code === 0) return;
+
+        // A worker of a previous server can still have the run. Wait for it.
+        if (code === EXIT_LOCKED) return yield* Effect.sleep("1 second");
+
+        yield* recordCrash(runId);
+      });
+
+      const startWorkers = Effect.gen(function* () {
+        const rows = yield* sql`
+          SELECT id FROM runs
+          WHERE status IN ('queued', 'running')
+            OR (status = 'suspended' AND id::text IN (${selectRunsWithWork(sql)}))
+        `;
+
+        for (const { id } of yield* decodeIds(rows)) {
+          const supervised = supervise(id).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logError("Cannot supervise the worker", cause),
+            ),
+          );
+          yield* FiberMap.run(workers, id, supervised, { onlyIfMissing: true });
+        }
+      });
+
+      // Polling also finds a message that arrived while the last worker of the run was exiting.
+      yield* startWorkers.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError("Cannot look for runs that can continue", cause),
+        ),
+        Effect.repeat(Schedule.spaced("200 millis")),
+        Effect.forkScoped,
+      );
+    }),
+  );

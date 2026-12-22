@@ -1,0 +1,49 @@
+/** Workflows for the tests of the workers. They write what happens to the file `log`. */
+import { Schema } from "effect";
+import { Workflow } from "effect/workflow";
+
+const input = {
+  log: Schema.String,
+
+  /** Stops one worker of the run at one of its writes. */
+  kill: Schema.optionalKey(
+    Schema.Struct({
+      worker: Schema.Finite,
+      write: Schema.Finite,
+      when: Schema.Literals(["before", "after"]),
+    }),
+  ),
+};
+
+const idempotencyKey = ({ log }: { readonly log: string }) => log;
+
+export const TestInput = Schema.Struct(input);
+export type TestInput = typeof TestInput.Type;
+
+/** Runs steps at the same time, waits for an approval and runs one more step. */
+export const Approve = Workflow.make("Approve", {
+  payload: input,
+  success: Schema.Struct({ total: Schema.Finite }),
+  idempotencyKey,
+});
+
+/** Its step stops the worker each time. */
+export const Crash = Workflow.make("Crash", { payload: input, idempotencyKey });
+
+/** As `Crash`, but its step first starts a command in its own process group. */
+export const Background = Workflow.make("Background", {
+  payload: input,
+  idempotencyKey,
+});
+
+/** Saves a step before each of seven crashes. */
+export const Progress = Workflow.make("Progress", {
+  payload: input,
+  idempotencyKey,
+});
+
+export const Fail = Workflow.make("Fail", {
+  payload: input,
+  error: Schema.String,
+  idempotencyKey,
+});

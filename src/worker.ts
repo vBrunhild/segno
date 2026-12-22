@@ -1,0 +1,132 @@
+/** The program of a worker. It works on one run until the run ends or waits, then exits. */
+import { BunRuntime } from "@effect/platform-bun";
+import { PgClient } from "@effect/sql-pg";
+import { Config, Effect, Layer, Schedule, Schema } from "effect";
+import { SqlClient } from "effect/sql";
+import { RunId } from "./api.ts";
+import {
+  messageStorageLayer,
+  selectRunsWithWork,
+  workerEngineLayer,
+} from "./engine.ts";
+import type { RunnableWorkflow, RunOutcome } from "./workflow.ts";
+
+/** Another worker still has the run. */
+export const EXIT_LOCKED = 3;
+
+const WorkerSettings = Config.all({
+  runId: Config.schema(RunId, "SEGNO_RUN_ID"),
+  databaseUrl: Config.Redacted("SEGNO_DATABASE_URL"),
+});
+
+// The worker is process 1 of its PID namespace. The kernel ignores a SIGKILL that process 1
+// sends to itself, so a worker that must stop calls process.exit.
+const exit = (code: number) => Effect.sync(() => process.exit(code));
+
+/** Postgres releases the lock when this process ends. If the lock is lost, the process ends. */
+const holdLock = Effect.fn("holdLock")(function* (runId: RunId) {
+  const sql = yield* SqlClient.SqlClient;
+  const connection = yield* sql.reserve;
+
+  const [row] = yield* connection.execute(
+    "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked",
+    [`segno/run/${runId}`],
+    undefined,
+  );
+  if (!row.locked) return yield* exit(EXIT_LOCKED);
+
+  yield* connection.execute("SELECT 1", [], undefined).pipe(
+    Effect.repeat(Schedule.spaced("1 second")),
+    Effect.catch(() => exit(1)),
+    Effect.forkScoped,
+  );
+});
+
+const untilNoWork = Effect.fn("untilNoWork")(function* (runId: RunId) {
+  const sql = yield* SqlClient.SqlClient;
+
+  for (;;) {
+    const work =
+      yield* sql`SELECT 1 FROM (${selectRunsWithWork(sql)}) work WHERE entity_id = ${runId} LIMIT 1`;
+    if (work.length === 0) return;
+
+    yield* Effect.sleep("20 millis");
+  }
+});
+
+const isCancelRequested = Effect.fn("isCancelRequested")(function* (
+  runId: RunId,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows =
+    yield* sql`SELECT 1 FROM runs WHERE id = ${runId} AND cancel_requested`;
+
+  return rows.length > 0;
+});
+
+const saveOutcome = Effect.fn("saveOutcome")(function* (
+  runId: RunId,
+  outcome: RunOutcome,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const result =
+    outcome.status === "succeeded" ? JSON.stringify(outcome.result) : null;
+  const failure = "failure" in outcome ? outcome.failure : null;
+
+  yield* sql`
+    UPDATE runs
+    SET status = ${outcome.status}, result = ${result}::text::json, failure = ${failure}
+    WHERE id = ${runId}
+  `;
+});
+
+const StoredRun = Schema.Struct({
+  workflow: Schema.String,
+  input: Schema.Json,
+});
+
+export function runWorker(
+  workflows: ReadonlyArray<RunnableWorkflow>,
+  storage: typeof messageStorageLayer = messageStorageLayer,
+): void {
+  const work = Effect.fn("work")(function* (runId: RunId) {
+    const sql = yield* SqlClient.SqlClient;
+    yield* holdLock(runId);
+
+    const [row] =
+      yield* sql`SELECT workflow, input FROM runs WHERE id = ${runId}`;
+    const run = yield* Schema.decodeUnknownEffect(StoredRun)(row);
+
+    const workflow = workflows.find(({ name }) => name === run.workflow);
+    if (workflow === undefined)
+      return yield* Effect.die(`The worker has no workflow "${run.workflow}"`);
+
+    const outcome = yield* Effect.gen(function* () {
+      yield* workflow.start(runId, run.input);
+      if (yield* isCancelRequested(runId)) yield* workflow.cancel(runId);
+
+      yield* untilNoWork(runId);
+
+      return yield* workflow.outcome(runId);
+    }).pipe(
+      Effect.provide(
+        workflow.layer.pipe(
+          Layer.provideMerge(workerEngineLayer(runId, storage)),
+        ),
+      ),
+    );
+
+    yield* saveOutcome(runId, outcome);
+  }, Effect.scoped);
+
+  WorkerSettings.pipe(
+    Effect.flatMap(({ runId, databaseUrl }) =>
+      work(runId).pipe(
+        Effect.provide(PgClient.layer({ url: databaseUrl, maxConnections: 4 })),
+      ),
+    ),
+    // Something that a workflow left open must not keep the process alive.
+    Effect.andThen(exit(0)),
+    BunRuntime.runMain,
+  );
+}

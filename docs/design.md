@@ -76,7 +76,7 @@ The rules read only `kind`. The input schema of the chosen workflow validates `i
 
 Workflows use Effect and its `effect/workflow` module. The type `Effect<Success, Error, Requirements>` declares the output, the expected errors and the dependencies.
 
-This example shows the intended style. `Resource`, `Agent` and `approval` are parts of Segno that do not exist yet.
+This example shows the intended style. `Resource` and `Agent` are parts of Segno that do not exist yet. `waitForApproval` is in `src/workflow.ts`.
 
 ```ts
 const FixIssue = Workflow.make("FixIssue", {
@@ -101,7 +101,7 @@ const FixIssueLive = FixIssue.toLayer(Effect.fn(function* (input) {
     directory: checkout.path,
     access: "read",
   });
-  yield* approval("open-pull-request");
+  yield* waitForApproval("open-pull-request");
   return yield* openPullRequest(checkout);
 }));
 ```
@@ -287,7 +287,9 @@ The server has an HTTP API with JSON, built with `effect/http-api`. The CLI uses
 
 Segno uses the cluster workflow engine of Effect with its Postgres storage. The engine runs in the worker. Each worker loads only its own run, because the run ID is the shard group of the workflow.
 
-The server has no workflow code. To start, approve or cancel a run, it registers a stub workflow with the same name and shard group. Without the stub, Effect saves the message where no worker reads it and reports no error. One function in Segno must do this for all messages.
+The server has no workflow code. To approve or cancel a run, it registers a stub workflow with the same name and shard group. Without the stub, Effect saves the message where no worker reads it and reports no error. One function in `src/server/messages.ts` does this for all messages. The worker starts the workflow itself, from the input in the `runs` table.
+
+Effect ignores a cancel for a run that has not started, and reports no error. The server therefore also saves the cancel in the `runs` table, and the worker reads it after the start.
 
 Workflows use service interfaces, so tests can replace each service with a fake. Workflows define their data with the `Schema` module of Effect.
 
@@ -319,6 +321,8 @@ Each run has its own process, and not a fiber in one shared process, for these r
 A worker uses fibers inside its own run, for example for two reviewers at the same time.
 
 Each worker runs in its own PID namespace, so the server can stop the worker and its child processes together. A process group is not enough, because a command can move to a group of its own. PID namespaces exist only on Linux. They work in a Docker container with the default security profile, but only if the worker does not mount its own `/proc`.
+
+The worker is process 1 of its namespace, and the kernel ignores a `SIGKILL` that process 1 sends to itself. A worker that must stop calls `process.exit`.
 
 The server counts the crashes since the last saved step, and fails the run after five.
 

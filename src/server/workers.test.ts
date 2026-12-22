@@ -1,0 +1,394 @@
+import { BunHttpServer, BunServices } from "@effect/platform-bun";
+import { PgClient } from "@effect/sql-pg";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { Effect, Layer, Redacted, References, Schedule } from "effect";
+import type { HttpClient } from "effect/http";
+import { SqlClient } from "effect/sql";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Run, RunId } from "../api.ts";
+import { makeRegistry, registerWorkflow } from "../registry.ts";
+import { connect } from "../testing/client.ts";
+import { startPostgres } from "../testing/postgres.ts";
+import {
+  Approve,
+  Background,
+  Crash,
+  Fail,
+  Progress,
+  type TestInput,
+} from "../testing/workflows.ts";
+import { apiLayer } from "./server.ts";
+import { workersLayer } from "./workers.ts";
+
+const TOKEN = "a-token-for-the-tests";
+
+const WORKER = [
+  process.execPath,
+  join(import.meta.dir, "../testing/worker.ts"),
+];
+
+const registry = makeRegistry({
+  workflows: [
+    registerWorkflow(Approve, "Waits for an approval"),
+    registerWorkflow(Crash, "Crashes"),
+    registerWorkflow(Background, "Leaves a command behind"),
+    registerWorkflow(Progress, "Crashes between saved steps"),
+    registerWorkflow(Fail, "Fails"),
+  ],
+  rules: {},
+});
+
+let postgres: Awaited<ReturnType<typeof startPostgres>>;
+let logs: string;
+beforeAll(async () => {
+  postgres = await startPostgres();
+  logs = await mkdtemp(join(tmpdir(), "segno-logs-"));
+});
+afterAll(async () => {
+  await postgres.stop();
+  await rm(logs, { recursive: true, force: true });
+});
+
+/** Runs a test against a server that starts workers. */
+async function withWorkers<A, E>(
+  body: Effect.Effect<A, E, HttpClient.HttpClient | SqlClient.SqlClient>,
+): Promise<A> {
+  const { url } = await postgres.createDatabase();
+  const databaseUrl = Redacted.make(url);
+
+  const layer = workersLayer({ command: WORKER, databaseUrl }).pipe(
+    Layer.provideMerge(apiLayer(registry, Redacted.make(TOKEN))),
+    Layer.provide(BunServices.layer),
+    Layer.provideMerge(PgClient.layer({ url: databaseUrl })),
+    Layer.provideMerge(BunHttpServer.layerTest),
+    Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, "None")),
+  );
+
+  return Effect.runPromise(Effect.provide(body, layer));
+}
+
+const submit = Effect.fn("submit")(function* (
+  workflow: string,
+  kill?: TestInput["kill"],
+) {
+  const client = yield* connect(TOKEN);
+  const log = join(logs, crypto.randomUUID());
+
+  const { run } = yield* client.runs.submit({
+    payload: {
+      requestId: crypto.randomUUID(),
+      target: { by: "workflow", name: workflow },
+      input: kill === undefined ? { log } : { log, kill },
+      again: false,
+    },
+  });
+
+  return { id: run.id, log };
+});
+
+const waitFor = Effect.fn("waitFor")(function* (
+  id: RunId,
+  ...statuses: ReadonlyArray<Run["status"]>
+) {
+  const client = yield* connect(TOKEN);
+
+  return yield* client.runs.get({ params: { id } }).pipe(
+    Effect.repeat({
+      until: (run) => statuses.includes(run.status),
+      schedule: Schedule.spaced("20 millis"),
+    }),
+    Effect.timeout("40 seconds"),
+  );
+});
+
+const ended = ["succeeded", "failed", "cancelled"] as const;
+
+const approve = Effect.fn("approve")(function* (id: RunId) {
+  const client = yield* connect(TOKEN);
+  yield* client.runs.approve({
+    params: { id },
+    payload: { approval: "merge" },
+  });
+});
+
+const readLog = (log: string) =>
+  existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+
+const count = (lines: ReadonlyArray<string>, line: string) =>
+  lines.filter((other) => other === line).length;
+
+function expectNoRepeatedSteps(lines: ReadonlyArray<string>) {
+  for (const name of ["a", "b", "c", "d"]) {
+    expect(lines).toContain(`ran ${name}`);
+
+    // A stop can fall between the save and its log line, so the line can be missing.
+    const saved = lines.indexOf(`saved ${name}`);
+    if (saved === -1) continue;
+
+    expect(lines.slice(saved)).not.toContain(`ran ${name}`);
+  }
+}
+
+test(
+  "a run waits without a worker and continues after the approval",
+  () =>
+    withWorkers(
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("Approve");
+
+        yield* waitFor(id, "suspended");
+        yield* Effect.sleep("1 second");
+
+        expect(count(readLog(log), "worker")).toBe(1);
+        expect(readLog(log)).not.toContain("cleaned");
+
+        yield* approve(id);
+        const run = yield* waitFor(id, ...ended);
+
+        expect(run).toMatchObject({
+          status: "succeeded",
+          result: { total: 10 },
+          failure: null,
+        });
+        expect(count(readLog(log), "worker")).toBe(2);
+        expect(count(readLog(log), "cleaned")).toBe(1);
+        expect(readLog(log)).toContain("saved d");
+        expectNoRepeatedSteps(readLog(log));
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "a run does not continue while another worker has its lock",
+  () =>
+    withWorkers(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const { id, log } = yield* submit("Approve");
+        yield* waitFor(id, "suspended");
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const other = yield* sql.reserve;
+            const lock = [`segno/run/${id}`];
+
+            yield* other.execute(
+              "SELECT pg_advisory_lock(hashtextextended($1, 0))",
+              lock,
+              undefined,
+            );
+            yield* approve(id);
+            yield* Effect.sleep("2 seconds");
+
+            expect(count(readLog(log), "worker")).toBe(1);
+
+            yield* other.execute(
+              "SELECT pg_advisory_unlock(hashtextextended($1, 0))",
+              lock,
+              undefined,
+            );
+          }),
+        );
+
+        expect((yield* waitFor(id, ...ended)).status).toBe("succeeded");
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "a run survives a stop before and after each write",
+  () =>
+    withWorkers(
+      Effect.gen(function* () {
+        const complete = Effect.fn(function* (kill?: TestInput["kill"]) {
+          const { id, log } = yield* submit("Approve", kill);
+          yield* waitFor(id, "suspended");
+          yield* approve(id);
+          const run = yield* waitFor(id, ...ended);
+
+          return { run, lines: readLog(log) };
+        });
+
+        const { lines } = yield* complete();
+        const kills = [1, 2].flatMap((worker) =>
+          Array.from({ length: count(lines, `write ${worker}`) }, (_, i) => [
+            { worker, write: i + 1, when: "before" as const },
+            { worker, write: i + 1, when: "after" as const },
+          ]).flat(),
+        );
+        expect(kills.length).toBeGreaterThan(20);
+
+        const results = yield* Effect.forEach(kills, (kill) => complete(kill), {
+          concurrency: 8,
+        });
+
+        for (const { run, lines } of results) {
+          expect(run).toMatchObject({
+            status: "succeeded",
+            result: { total: 10 },
+          });
+          expectNoRepeatedSteps(lines);
+        }
+
+        // The number of writes varies a little, so the last writes are not always reached.
+        const killed = results.filter(({ lines }) => lines.includes("killed"));
+        expect(killed.length).toBeGreaterThan(kills.length * 0.8);
+      }),
+    ),
+  120_000,
+);
+
+test(
+  "an approval that arrives while the worker exits is not lost",
+  () =>
+    withWorkers(
+      Effect.forEach(
+        Array.from({ length: 24 }, (_, i) => i * 8),
+        (delay) =>
+          Effect.gen(function* () {
+            const { id } = yield* submit("Approve");
+
+            yield* approve(id).pipe(
+              Effect.delay(delay),
+              Effect.retry({
+                while: (error) => error._tag === "ApprovalNotFound",
+                schedule: Schedule.spaced("5 millis"),
+              }),
+            );
+
+            expect((yield* waitFor(id, ...ended)).status).toBe("succeeded");
+          }),
+        { concurrency: 6 },
+      ),
+    ),
+  60_000,
+);
+
+test(
+  "cancel stops a waiting run and runs its finalizers",
+  () =>
+    withWorkers(
+      Effect.gen(function* () {
+        const client = yield* connect(TOKEN);
+        const { id, log } = yield* submit("Approve");
+        yield* waitFor(id, "suspended");
+
+        yield* client.runs.cancel({ params: { id } });
+
+        expect((yield* waitFor(id, ...ended)).status).toBe("cancelled");
+        expect(count(readLog(log), "cleaned")).toBe(1);
+        expect(readLog(log)).not.toContain("ran d");
+
+        const error = yield* Effect.flip(
+          client.runs.cancel({ params: { id } }),
+        );
+        expect(error._tag).toBe("RunEnded");
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "cancel stops a run that has not started",
+  () =>
+    withWorkers(
+      Effect.gen(function* () {
+        const client = yield* connect(TOKEN);
+        const { id } = yield* submit("Approve");
+
+        yield* client.runs.cancel({ params: { id } });
+
+        expect((yield* waitFor(id, ...ended)).status).toBe("cancelled");
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "an approval that the run did not ask for is rejected",
+  () =>
+    withWorkers(
+      Effect.gen(function* () {
+        const client = yield* connect(TOKEN);
+        const { id } = yield* submit("Approve");
+        yield* waitFor(id, "suspended");
+
+        const error = yield* Effect.flip(
+          client.runs.approve({
+            params: { id },
+            payload: { approval: "mrege" },
+          }),
+        );
+        expect(error._tag).toBe("ApprovalNotFound");
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "a failed run shows the reason",
+  () =>
+    withWorkers(
+      Effect.gen(function* () {
+        const { id } = yield* submit("Fail");
+        const run = yield* waitFor(id, ...ended);
+
+        expect(run.status).toBe("failed");
+        expect(run.failure).toContain("the checks failed");
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "a run fails after five crashes without a saved step",
+  () =>
+    withWorkers(
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("Crash");
+        const run = yield* waitFor(id, ...ended);
+
+        expect(run.status).toBe("failed");
+        expect(run.failure).toContain("crashed 5 times");
+        expect(count(readLog(log), "worker")).toBe(5);
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "crashes between saved steps do not fail a run",
+  () =>
+    withWorkers(
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("Progress");
+
+        expect((yield* waitFor(id, ...ended)).status).toBe("succeeded");
+        expect(count(readLog(log), "worker")).toBe(8);
+      }),
+    ),
+  30_000,
+);
+
+test(
+  "the commands of a worker stop with the worker",
+  () =>
+    withWorkers(
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("Background");
+        yield* waitFor(id, "failed");
+
+        const lines = readLog(log);
+        expect(lines).toContain("alive");
+
+        yield* Effect.sleep("300 millis");
+        expect(readLog(log)).toEqual(lines);
+      }),
+    ),
+  20_000,
+);

@@ -28,6 +28,12 @@ export const Run = Schema.Struct({
   attempt: Schema.Int,
   status: RunStatus,
   input: Schema.Json,
+
+  /** What the workflow returned, if the run succeeded. */
+  result: Schema.NullOr(Schema.Json),
+
+  /** The reason, if the run failed or was cancelled. */
+  failure: Schema.NullOr(Schema.String),
   createdAt: Schema.DateTimeUtcFromString,
 });
 export type Run = typeof Run.Type;
@@ -77,6 +83,21 @@ export class RunNotFound extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("RunNotFound", { id: RunId }, { httpApiStatus: 404 }) {}
 
+export class RunEnded extends Schema.TaggedError<
+  RunEnded,
+  { readonly brand: unique symbol }
+>()("RunEnded", { id: RunId, status: RunStatus }, { httpApiStatus: 409 }) {}
+
+/** The run did not ask for an approval with this name. */
+export class ApprovalNotFound extends Schema.TaggedError<
+  ApprovalNotFound,
+  { readonly brand: unique symbol }
+>()(
+  "ApprovalNotFound",
+  { id: RunId, approval: Schema.String },
+  { httpApiStatus: 404 },
+) {}
+
 export class Authorization extends HttpApiMiddleware.Service<Authorization>()(
   "segno/Authorization",
   {
@@ -99,6 +120,15 @@ export class Api extends HttpApi.make("segno").add(
         params: { id: RunId },
         success: Run,
         error: RunNotFound,
+      }),
+      HttpApiEndpoint.post("approve", "/:id/approve", {
+        params: { id: RunId },
+        payload: Schema.Struct({ approval: Schema.NonEmptyString }),
+        error: [RunNotFound, RunEnded, ApprovalNotFound],
+      }),
+      HttpApiEndpoint.post("cancel", "/:id/cancel", {
+        params: { id: RunId },
+        error: [RunNotFound, RunEnded],
       }),
     )
     .middleware(Authorization)

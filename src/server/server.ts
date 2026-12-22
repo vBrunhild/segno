@@ -1,4 +1,4 @@
-import { BunHttpServer } from "@effect/platform-bun";
+import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, Layer, Redacted } from "effect";
 import { HttpRouter } from "effect/http";
@@ -9,6 +9,7 @@ import type { Registry } from "../registry.ts";
 import { Runs } from "./runs.ts";
 import { Settings } from "./settings.ts";
 import { TablesLayer } from "./tables.ts";
+import { workersLayer } from "./workers.ts";
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest();
 
@@ -33,6 +34,9 @@ const RunsHandlers = HttpApiBuilder.group(
       submit: ({ payload }) => runs.submit(payload),
       list: () => runs.list,
       get: ({ params }) => runs.get(params.id),
+      approve: ({ params, payload }) =>
+        runs.approve(params.id, payload.approval),
+      cancel: ({ params }) => runs.cancel(params.id),
     });
   }),
 );
@@ -47,10 +51,15 @@ export const apiLayer = (registry: Registry, token: Redacted.Redacted) =>
   ).pipe(Layer.provide(Runs.layer(registry)), Layer.provide(TablesLayer));
 
 /** The complete server. It fails to start without a token or without Postgres. */
-export const serverLayer = (registry: Registry) =>
+export const serverLayer = (
+  registry: Registry,
+  workerCommand: ReadonlyArray<string>,
+) =>
   Layer.unwrap(
     Effect.map(Settings, ({ token, databaseUrl, hostname, port }) =>
-      apiLayer(registry, token).pipe(
+      workersLayer({ command: workerCommand, databaseUrl }).pipe(
+        Layer.provideMerge(apiLayer(registry, token)),
+        Layer.provide(BunServices.layer),
         Layer.provide(PgClient.layer({ url: databaseUrl })),
         Layer.provide(BunHttpServer.layer({ hostname, port })),
       ),

@@ -6,12 +6,6 @@ import { join } from "node:path";
 const PORT = 5432;
 const USER = "segno";
 
-export type TestDatabase = {
-  readonly path: string;
-  readonly username: string;
-  readonly database: string;
-};
-
 /** Starts an empty Postgres that listens only on a socket in a temporary directory. */
 export async function startPostgres() {
   const directory = await mkdtemp(join(tmpdir(), "segno-"));
@@ -55,16 +49,14 @@ export async function startPostgres() {
     await Bun.sleep(50);
   }
 
-  const path = join(directory, `.s.PGSQL.${PORT}`);
-
   return {
     stop,
-    createDatabase: async (): Promise<TestDatabase> => {
+    createDatabase: async () => {
       const database = `test_${crypto.randomUUID().replaceAll("-", "")}`;
 
       const admin = new SQL({
         adapter: "postgres",
-        path,
+        path: join(directory, `.s.PGSQL.${PORT}`),
         username: USER,
         database: "postgres",
         max: 1,
@@ -73,7 +65,9 @@ export async function startPostgres() {
       await admin.unsafe(`CREATE DATABASE ${database}`);
       await admin.close();
 
-      return { path, username: USER, database };
+      return {
+        url: `postgres://${USER}@localhost:${PORT}/${database}?host=${directory}`,
+      };
     },
   };
 }

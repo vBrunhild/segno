@@ -5,7 +5,7 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-12-22T21:04:24Z
-updated_at: 2026-12-22T21:18:13Z
+updated_at: 2026-12-22T21:54:57Z
 parent: segno-5qu7j
 ---
 
@@ -17,3 +17,9 @@ Build `Agent.make` and `ask` on `effect/ai`. See "Agents" in `docs/design.md`. S
 - [ ] Reject paths outside the directory, also through symbolic links
 - [ ] Compaction for long conversations
 - [ ] Test with a real provider
+
+## Modules to use
+
+- `Glob` and `IgnoreFile` for file search that respects `.gitignore`.
+- `TextDiff` for diffs in approvals.
+- `ExecutionPlan` for a fallback model. Not in the first version.

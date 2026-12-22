@@ -5,7 +5,7 @@ status: draft
 type: feature
 priority: normal
 created_at: 2026-12-22T19:04:01Z
-updated_at: 2026-12-22T21:04:24Z
+updated_at: 2026-12-22T21:54:57Z
 blocked_by:
     - segno-1p9sz
     - segno-98hb0
@@ -18,3 +18,7 @@ Build `Resource` with checkouts as the only resource in the first version. See "
 - [ ] Release at the end of the block or the run, or at the end of the retention
 - [ ] Release with the bundle that created the resource, also after a cancelled run
 - [ ] Try a failed `release` again, then show the resource as stuck in `segno resources`
+
+## Modules to use
+
+- `PersistedQueue` with its SQL store can run the release of resources. A release is safe to repeat, needs retries, and a final failure stays recorded. Not tested yet.

@@ -3,8 +3,13 @@
 title: Start tasks on a schedule
 status: draft
 type: task
+priority: normal
 created_at: 2026-12-22T21:04:24Z
-updated_at: 2026-12-22T21:04:24Z
+updated_at: 2026-12-22T21:54:57Z
 ---
 
 For example, a weekly summary of a calendar by email. Until then, a systemd timer can call `segno submit`.
+
+## Modules to use
+
+- `Cron` for the schedule. `ClusterCron` needs the cluster in the server.
