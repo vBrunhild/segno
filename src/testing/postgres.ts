@@ -16,7 +16,9 @@ export type TestDatabase = {
 export async function startPostgres() {
   const directory = await mkdtemp(join(tmpdir(), "segno-"));
   const data = join(directory, "data");
+
   await Bun.$`initdb --auth=trust --no-sync --username=${USER} -D ${data}`.quiet();
+
   const server = Bun.spawn(
     [
       "postgres",
@@ -33,6 +35,7 @@ export async function startPostgres() {
     ],
     { stdout: "ignore", stderr: "ignore" },
   );
+
   const stop = async () => {
     server.kill("SIGINT");
     await server.exited;
@@ -48,14 +51,17 @@ export async function startPostgres() {
       await stop();
       throw new Error("The test Postgres did not start");
     }
+
     await Bun.sleep(50);
   }
 
   const path = join(directory, `.s.PGSQL.${PORT}`);
+
   return {
     stop,
     createDatabase: async (): Promise<TestDatabase> => {
       const database = `test_${crypto.randomUUID().replaceAll("-", "")}`;
+
       const admin = new SQL({
         adapter: "postgres",
         path,
@@ -63,8 +69,10 @@ export async function startPostgres() {
         database: "postgres",
         max: 1,
       });
+
       await admin.unsafe(`CREATE DATABASE ${database}`);
       await admin.close();
+
       return { path, username: USER, database };
     },
   };

@@ -59,6 +59,7 @@ async function withServer<A, E>(
     Layer.provideMerge(BunHttpServer.layerTest),
     Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, "None")),
   );
+
   return Effect.runPromise(Effect.provide(body, layer));
 }
 
@@ -80,9 +81,11 @@ test("a submitted task becomes a queued run", () =>
   withServer(
     Effect.gen(function* () {
       const client = yield* connect(TOKEN);
+
       const { run, created } = yield* client.runs.submit({
         payload: submission(),
       });
+
       expect(created).toBe(true);
       expect(run).toMatchObject({
         workflow: "Fix",
@@ -90,6 +93,7 @@ test("a submitted task becomes a queued run", () =>
         status: "queued",
         input: { issue: 1 },
       });
+
       expect(yield* client.runs.get({ params: { id: run.id } })).toEqual(run);
       expect(yield* client.runs.list()).toEqual([run]);
     }),
@@ -100,9 +104,13 @@ test("a repeated request returns the same run, even after the run failed", () =>
     Effect.gen(function* () {
       const client = yield* connect(TOKEN);
       const payload = submission();
+
       const first = yield* client.runs.submit({ payload });
+
       yield* setStatus(first.run.id, "failed");
+
       const second = yield* client.runs.submit({ payload });
+
       expect(second.created).toBe(false);
       expect(second.run.id).toBe(first.run.id);
     }),
@@ -112,12 +120,14 @@ test("tasks for the same work that arrive together start one run", () =>
   withServer(
     Effect.gen(function* () {
       const client = yield* connect(TOKEN);
+
       const results = yield* Effect.all(
         Array.from({ length: 10 }, () =>
           client.runs.submit({ payload: submission() }),
         ),
         { concurrency: "unbounded" },
       );
+
       expect(results.filter(({ created }) => created)).toHaveLength(1);
       expect(new Set(results.map(({ run }) => run.id)).size).toBe(1);
     }),
@@ -135,11 +145,15 @@ test.each([
     withServer(
       Effect.gen(function* () {
         const client = yield* connect(TOKEN);
+
         const first = yield* client.runs.submit({ payload: submission() });
+
         yield* setStatus(first.run.id, status);
+
         const second = yield* client.runs.submit({
           payload: submission({ again }),
         });
+
         expect(second.run.attempt).toBe(attempt);
         expect(second.created).toBe(attempt === 2);
       }),
@@ -150,9 +164,11 @@ test("a workflow can be named without a rule", () =>
   withServer(
     Effect.gen(function* () {
       const client = yield* connect(TOKEN);
+
       const { run } = yield* client.runs.submit({
         payload: submission({ target: { by: "workflow", name: "Fix" } }),
       });
+
       expect(run.workflow).toBe("Fix");
     }),
   ));
@@ -161,20 +177,24 @@ test("a task that cannot run is rejected with the reason", () =>
   withServer(
     Effect.gen(function* () {
       const client = yield* connect(TOKEN);
+
       const reject = (changes: Partial<Submission>) =>
         Effect.flip(client.runs.submit({ payload: submission(changes) }));
 
       expect(
         yield* reject({ target: { by: "kind", name: "other" } }),
       ).toMatchObject({ _tag: "NoRuleForKind", kind: "other" });
+
       expect(
         yield* reject({ target: { by: "workflow", name: "Other" } }),
       ).toMatchObject({ _tag: "UnknownWorkflow", workflow: "Other" });
+
       expect(yield* reject({ input: { issue: "one" } })).toMatchObject({
         _tag: "InvalidInput",
         workflow: "Fix",
         reason: expect.stringContaining("issue"),
       });
+
       expect(yield* client.runs.list()).toEqual([]);
     }),
   ));
@@ -183,8 +203,10 @@ test("a request without the right token is rejected", () =>
   withServer(
     Effect.gen(function* () {
       const client = yield* connect("another-token");
+
       const error = yield* Effect.flip(client.runs.list());
       expect(error._tag).toBe("Unauthorized");
+
       const response = yield* HttpClient.get("/runs");
       expect(response.status).toBe(401);
     }),
@@ -198,14 +220,17 @@ async function startError(settings: Record<string, string>): Promise<string> {
       ),
     ),
   );
+
   return Exit.isFailure(exit) ? String(exit.cause) : "started";
 }
 
 test("the server does not start without a token or without Postgres", async () => {
   const unreachable = "postgres://segno@127.0.0.1:1/segno";
+
   expect(await startError({ SEGNO_DATABASE_URL: unreachable })).toContain(
     "SEGNO_TOKEN",
   );
+
   expect(
     await startError({
       SEGNO_TOKEN: TOKEN,

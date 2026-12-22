@@ -35,12 +35,14 @@ export type Run = typeof Run.Type;
 export const Submission = Schema.Struct({
   /** A retry with the same ID returns the same run. */
   requestId: Schema.String.check(Schema.isUUID()),
+
   /** A kind goes through the rules. A workflow name skips them. */
   target: Schema.Struct({
     by: Schema.Literals(["kind", "workflow"]),
     name: Schema.NonEmptyString,
   }),
   input: Schema.Json,
+
   /** Start a new run although the last run for the same work succeeded. */
   again: Schema.Boolean,
 });

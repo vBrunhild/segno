@@ -31,6 +31,10 @@ test("hello world", () => {
 });
 ```
 
+## Code style
+
+Put an empty line between logical units of work, for example between reading data, deciding, saving and returning. Keep lines together when they do one thing, such as a value and the check that uses it.
+
 ## Checks
 
 Vite+ formats, lints and type checks. Its settings are in `vite.config.ts`.

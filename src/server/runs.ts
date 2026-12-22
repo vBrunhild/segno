@@ -16,6 +16,7 @@ const RunRow = Schema.Struct({
   ...Run.fields,
   createdAt: Schema.DateTimeUtcFromDate,
 });
+
 const decodeRuns = Schema.decodeUnknownEffect(Schema.Array(RunRow));
 
 export class Runs extends Context.Service<
@@ -28,8 +29,10 @@ export class Runs extends Context.Service<
       { readonly run: Run; readonly created: boolean },
       NoRuleForKind | UnknownWorkflow | InvalidInput
     >;
+
     /** Newest first. */
     readonly list: Effect.Effect<ReadonlyArray<Run>>;
+
     get(id: RunId): Effect.Effect<Run, RunNotFound>;
   }
 >()("segno/server/Runs") {
@@ -38,6 +41,7 @@ export class Runs extends Context.Service<
       Runs,
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+
         const columns = sql.literal(
           `runs.id, runs.workflow, runs.attempt, runs.status, runs.input, runs.created_at AS "createdAt"`,
         );
@@ -54,6 +58,7 @@ export class Runs extends Context.Service<
             SELECT ${columns} FROM tasks JOIN runs ON runs.id = tasks.run_id
             WHERE tasks.request_id = ${submission.requestId}
           `.pipe(Effect.flatMap(decodeRuns));
+
           if (received) return { run: received, created: false };
 
           const [latest] = yield* sql`
@@ -61,8 +66,10 @@ export class Runs extends Context.Service<
             WHERE workflow = ${workflow} AND work_key = ${workKey}
             ORDER BY attempt DESC LIMIT 1
           `.pipe(Effect.flatMap(decodeRuns));
+
           const input = JSON.stringify(submission.input);
           const reuse = latest && !startsNewRun(latest, submission.again);
+
           const [run] = reuse
             ? [latest]
             : yield* sql`
@@ -70,6 +77,7 @@ export class Runs extends Context.Service<
                 VALUES (${workflow}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json)
                 RETURNING ${columns}
               `.pipe(Effect.flatMap(decodeRuns));
+
           if (!run) return yield* Effect.die("INSERT returned no run");
 
           const { by, name } = submission.target;
@@ -77,6 +85,7 @@ export class Runs extends Context.Service<
             INSERT INTO tasks (request_id, kind, input, run_id)
             VALUES (${submission.requestId}, ${by === "kind" ? name : null}, ${input}::text::json, ${run.id})
           `;
+
           return { run, created: !reuse };
         });
 
@@ -84,21 +93,25 @@ export class Runs extends Context.Service<
           submit: Effect.fn("Runs.submit")(function* (submission) {
             const workflow = yield* registry.resolve(submission.target);
             const workKey = yield* workflow.workKey(submission.input);
+
             return yield* save(submission, workflow.name, workKey).pipe(
               sql.withTransaction,
               Effect.orDie,
             );
           }),
+
           list: sql`SELECT ${columns} FROM runs ORDER BY created_at DESC, id`.pipe(
             Effect.flatMap(decodeRuns),
             Effect.orDie,
           ),
+
           get: Effect.fn("Runs.get")(function* (id) {
             const [run] =
               yield* sql`SELECT ${columns} FROM runs WHERE id = ${id}`.pipe(
                 Effect.flatMap(decodeRuns),
                 Effect.orDie,
               );
+
             return run ?? (yield* new RunNotFound({ id }));
           }),
         });
@@ -112,9 +125,11 @@ function startsNewRun(latest: Run, again: boolean): boolean {
     case "running":
     case "suspended":
       return false;
+
     case "failed":
     case "cancelled":
       return true;
+
     case "succeeded":
       return again;
   }

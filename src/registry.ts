@@ -11,6 +11,7 @@ import {
 export type RegisteredWorkflow = {
   readonly name: string;
   readonly description: string;
+
   /** Validates the input and returns the key that identifies the work. */
   readonly workKey: (input: Schema.Json) => Effect.Effect<string, InvalidInput>;
 };
@@ -34,6 +35,7 @@ export function registerWorkflow<
   const decode = Schema.decodeUnknownEffect(
     Schema.toCodecJson(workflow.payloadSchema),
   );
+
   return {
     name: workflow._tag,
     description,
@@ -60,8 +62,10 @@ export function makeRegistry(options: {
   for (const workflow of options.workflows) {
     if (workflows.has(workflow.name))
       throw new Error(`Two workflows are named "${workflow.name}"`);
+
     workflows.set(workflow.name, workflow);
   }
+
   const rules = new Map(Object.entries(options.rules));
   for (const [kind, name] of rules) {
     if (!workflows.has(name))
@@ -73,9 +77,11 @@ export function makeRegistry(options: {
       const workflowName = by === "kind" ? rules.get(name) : name;
       if (workflowName === undefined)
         return Effect.fail(new NoRuleForKind({ kind: name }));
+
       const workflow = workflows.get(workflowName);
       if (workflow === undefined)
         return Effect.fail(new UnknownWorkflow({ workflow: workflowName }));
+
       return Effect.succeed(workflow);
     },
   };

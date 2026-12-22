@@ -4,6 +4,7 @@ import { Migrator, SqlClient } from "effect/sql";
 
 const createRuns = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+
   yield* sql`
     CREATE TABLE runs (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -16,6 +17,7 @@ const createRuns = Effect.gen(function* () {
       UNIQUE (workflow, work_key, attempt)
     )
   `;
+
   yield* sql`
     CREATE TABLE tasks (
       request_id uuid PRIMARY KEY,

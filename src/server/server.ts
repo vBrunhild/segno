@@ -14,6 +14,7 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest();
 
 const authorizationLayer = (token: Redacted.Redacted) => {
   const expected = sha256(Redacted.value(token));
+
   return Layer.succeed(Authorization, {
     bearer: (handler, { credential }) =>
       timingSafeEqual(sha256(Redacted.value(credential)), expected)
@@ -27,6 +28,7 @@ const RunsHandlers = HttpApiBuilder.group(
   "runs",
   Effect.fn(function* (handlers) {
     const runs = yield* Runs;
+
     return handlers.handleAll({
       submit: ({ payload }) => runs.submit(payload),
       list: () => runs.list,
