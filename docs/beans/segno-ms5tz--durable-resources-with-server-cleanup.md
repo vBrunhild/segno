@@ -1,0 +1,20 @@
+---
+# segno-ms5tz
+title: Durable resources with server cleanup
+status: draft
+type: feature
+priority: normal
+created_at: 2026-12-22T19:04:01Z
+updated_at: 2026-12-22T19:36:33Z
+blocked_by:
+    - segno-1p9sz
+    - segno-98hb0
+---
+
+Build `Resource` with workspaces as the only resource in the first version. See "Resources" in `docs/design.md`.
+
+- [ ] Save a record before `acquire` runs, so that a crash cannot hide a resource
+- [ ] Give `acquire` a stable key, so that a second call finds the existing resource
+- [ ] Release at the end of the block or the run, or at the end of the retention
+- [ ] Release with the bundle that created the resource, also after a cancelled run
+- [ ] Try a failed `release` again, then show the resource as stuck in `segno resources`
