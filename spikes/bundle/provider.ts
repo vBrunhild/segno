@@ -10,8 +10,13 @@ models.setProvider(anthropicProvider());
 const model = models.getModels("anthropic")[0];
 if (!model) throw new Error("no anthropic model");
 const message = await models.completeSimple(
-	{ ...model, baseUrl },
-	{ messages: [{ role: "user", content: "hi", timestamp: 0 }] },
-	{ apiKey: "test-key", maxRetries: 0 },
+  { ...model, baseUrl },
+  { messages: [{ role: "user", content: "hi", timestamp: 0 }] },
+  { apiKey: "test-key", maxRetries: 0 },
 );
-console.log(JSON.stringify({ stopReason: message.stopReason, error: message.errorMessage }));
+console.log(
+  JSON.stringify({
+    stopReason: message.stopReason,
+    error: message.errorMessage,
+  }),
+);

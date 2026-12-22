@@ -2,7 +2,7 @@ Default to using Bun instead of Node.js.
 
 - Use `bun <file>` instead of `node <file>` or `ts-node <file>`
 - Use `bun test` instead of `jest` or `vitest`
-- Use `bun check` instead of `tsc --noEmit`
+- Use `bun run check` instead of `tsc --noEmit`
 - Use `bun build <file.html|file.ts|file.css>` instead of `webpack` or `esbuild`
 - Use `bun install` instead of `npm install` or `yarn install` or `pnpm install`
 - Use `bun run <script>` instead of `npm run <script>` or `yarn run <script>` or `pnpm run <script>`
@@ -31,12 +31,16 @@ test("hello world", () => {
 });
 ```
 
-## Type checking
+## Checks
 
-Use `bun check` to type check the project. It reads `tsconfig.json` and reports the same errors as `tsc`.
+Vite+ formats, lints and type checks. Its settings are in `vite.config.ts`.
 
-- `bun check src/index.ts` checks one file and what it imports
-- `bun --check src/index.ts`, `bun test --check` and `bun build --check` type check first, and do nothing else if there is an error
+- `bun run check` checks the project. A warning fails it.
+- `bun run fix` formats the code and applies safe lint fixes.
+
+`bun install` runs `effect-tsgo patch`, which adds the Effect rules to the linter. If the Effect rules are missing, run `bun install` again.
+
+Do not use `vp test` or `vp build`. Tests use `bun test`, and bundles use `Bun.build`.
 
 ## Frontend
 

@@ -15,6 +15,9 @@
     "verbatimModuleSyntax": true,
     "noEmit": true,
 
+    // Editor support for Effect. "vp check" reports the diagnostics.
+    "plugins": [{ "name": "@effect/language-service", "diagnostics": false }],
+
     // Best practices
     "strict": true,
     "skipLibCheck": true,
