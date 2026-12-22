@@ -1,0 +1,6 @@
+beans:
+    path: docs/beans
+    prefix: segno-
+    id_length: 5
+    default_status: todo
+    default_type: task
