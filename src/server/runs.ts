@@ -57,7 +57,7 @@ export class Runs extends Context.Service<
           const [received] = yield* sql`
             SELECT ${columns} FROM tasks JOIN runs ON runs.id = tasks.run_id
             WHERE tasks.request_id = ${submission.requestId}
-          `.pipe(Effect.flatMap(decodeRuns));
+          `.pipe(Effect.flatMap((rows) => decodeRuns(rows)));
 
           if (received) return { run: received, created: false };
 
@@ -65,7 +65,7 @@ export class Runs extends Context.Service<
             SELECT ${columns} FROM runs
             WHERE workflow = ${workflow} AND work_key = ${workKey}
             ORDER BY attempt DESC LIMIT 1
-          `.pipe(Effect.flatMap(decodeRuns));
+          `.pipe(Effect.flatMap((rows) => decodeRuns(rows)));
 
           const input = JSON.stringify(submission.input);
           const reuse = latest && !startsNewRun(latest, submission.again);
@@ -76,7 +76,7 @@ export class Runs extends Context.Service<
                 INSERT INTO runs (workflow, work_key, attempt, status, input)
                 VALUES (${workflow}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json)
                 RETURNING ${columns}
-              `.pipe(Effect.flatMap(decodeRuns));
+              `.pipe(Effect.flatMap((rows) => decodeRuns(rows)));
 
           if (!run) return yield* Effect.die("INSERT returned no run");
 
@@ -101,14 +101,14 @@ export class Runs extends Context.Service<
           }),
 
           list: sql`SELECT ${columns} FROM runs ORDER BY created_at DESC, id`.pipe(
-            Effect.flatMap(decodeRuns),
+            Effect.flatMap((rows) => decodeRuns(rows)),
             Effect.orDie,
           ),
 
           get: Effect.fn("Runs.get")(function* (id) {
             const [run] =
               yield* sql`SELECT ${columns} FROM runs WHERE id = ${id}`.pipe(
-                Effect.flatMap(decodeRuns),
+                Effect.flatMap((rows) => decodeRuns(rows)),
                 Effect.orDie,
               );
 

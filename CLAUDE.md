@@ -33,7 +33,7 @@ test("hello world", () => {
 
 ## Code style
 
-Put an empty line between logical units of work, for example between reading data, deciding, saving and returning. Keep lines together when they do one thing, such as a value and the check that uses it.
+Read `docs/coding.md` before you write or review code in `src/`. Where it differs from the Bun defaults in this file, `docs/coding.md` applies.
 
 ## Checks
 

@@ -1,0 +1,94 @@
+# Coding guidelines
+
+These rules apply to `src/`. `bun run check` enforces formatting, types and many Effect rules. This document covers what a reviewer still has to look for.
+
+Rules marked with a source come from Effect:
+
+- **[site]**: [Effect's code style guidelines](https://effect.website/docs/v4/code-style/guidelines)
+- **[package]**: `node_modules/effect/AGENTS.md`, which matches the installed version and links to examples in `node_modules/effect/ai-docs/`
+
+The other rules are our own.
+
+## Layout
+
+Put an empty line between logical units of work, for example between reading data, deciding, saving and returning. Keep lines together when they do one thing, such as a value and the check that uses it.
+
+```ts
+const workflow = workflows.get(name);
+if (workflow === undefined)
+  return Effect.fail(new UnknownWorkflow({ workflow: name }));
+
+return Effect.succeed(workflow);
+```
+
+## Writing effects
+
+**Write functions explicitly.** Do not pass a function by name to a combinator, and do not use `flow`. Passing it by name can erase generics, weaken type inference and make stack traces less clear. [site]
+
+```ts
+Effect.map((row) => toRun(row)); // yes
+Effect.map(toRun); // no
+```
+
+This is about functions passed as arguments. An operator in a pipe, such as `Effect.orDie`, is fine.
+
+**Use `Effect.gen` for inline code with several steps.** Add behaviour such as error handling with `.pipe` after it. [package]
+
+**Use `Effect.fn("name")` for functions that return an effect.** Do not write a function that only wraps `Effect.gen`. [package]
+
+- The name matches the function, for example `"Runs.submit"`. It appears in traces.
+- Pass extra behaviour as further arguments to `Effect.fn`, not with `.pipe` on the function.
+- Use `Effect.fnUntraced` where a trace is not useful.
+
+**Return when you raise an error.** TypeScript then knows that the function stops there. [package]
+
+```ts
+if (!run) return yield* new RunNotFound({ id });
+```
+
+## Starting programs
+
+**Start a process with `BunRuntime.runMain`** from `@effect/platform-bun`. It interrupts all fibers on Ctrl+C, so finalizers run. `Effect.runPromise` does not. [site]
+
+**Use `Layer.launch` for a program that keeps running**, such as the server, and pass the result to `runMain`. [package]
+
+Use `Effect.runPromise` only in tests and where other code needs a promise.
+
+## Data
+
+**Parse untrusted data with `Schema`.** This includes HTTP input, settings, database rows and model output. Do not write parsers or checks by hand. [package]
+
+**Use the `Predicate` module for small runtime checks** instead of writing helpers such as `isString`. [package]
+
+**Use `DateTime` instead of `Date` and `Date.now`**, so tests can control the time. [package]
+
+**Give IDs a brand**, as `RunId` in `src/api.ts`, so one kind of ID cannot be passed as another.
+
+## Errors
+
+**Define expected errors with `Schema.TaggedError`** and handle them by tag with `Effect.catchTag` or `Effect.catchTags`. [package]
+
+**Keep failures the caller can act on in the error type.** Turn the others, such as a lost database connection, into defects with `Effect.orDie`.
+
+**Throw only for mistakes in our own setup that must stop the program at the start**, such as a rule that names a missing workflow.
+
+## Services
+
+**Put behaviour that others depend on in a `Context.Service`.** [package]
+
+- The identifier contains the path of the file, for example `"segno/server/Runs"`.
+- The implementation is a static `layer` on the class.
+- Build small layers and combine them with `Layer.provide`. Use `Layer.provideMerge` only if the result must also expose the dependency.
+
+**Manage live resources with `Effect.acquireRelease` or a scoped layer**, for example connections and child processes. [package] Directories and locks that belong to a run are different, because they must survive a restart. See "Resources" in `design.md`.
+
+## Effect or Bun
+
+In `src/`, use the Effect module if there is one: `effect/http-api` for HTTP, `effect/sql` with `@effect/sql-pg` for Postgres, and `Config` for settings. Use Bun's APIs for the rest, and for test helpers and scripts.
+
+## Tests
+
+Use `bun test`. Effect's own examples use `@effect/vitest`, which we do not use.
+
+- Test through the public interface, for example the HTTP client.
+- Replace a dependency by providing another layer, not by mocking a module.

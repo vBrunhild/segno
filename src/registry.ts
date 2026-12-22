@@ -41,7 +41,7 @@ export function registerWorkflow<
     description,
     workKey: (input) =>
       decode(input).pipe(
-        Effect.map(workflow.idempotencyKey),
+        Effect.map((payload) => workflow.idempotencyKey(payload)),
         Effect.mapError(
           (error) =>
             new InvalidInput({
