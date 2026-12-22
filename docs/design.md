@@ -309,6 +309,15 @@ Effect creates and writes the tables for runs, steps and signals. Segno has its 
 
 A worker takes an advisory lock for its run and stops if it loses the lock. It can still write until its process ends. The server therefore starts a new worker only after the old one has stopped.
 
+Each run has its own process, and not a fiber in one shared process, for these reasons:
+
+- The kernel can stop a run that does not respond.
+- A crash or a memory leak affects one run.
+- A process loads one bundle, so runs with different versions do not mix.
+- A run gets only the secrets that it needs.
+
+A worker uses fibers inside its own run, for example for two reviewers at the same time.
+
 Each worker runs in its own PID namespace, so the server can stop the worker and its child processes together. A process group is not enough, because a command can move to a group of its own. PID namespaces exist only on Linux. They work in a Docker container with the default security profile, but only if the worker does not mount its own `/proc`.
 
 The server counts the crashes since the last saved step, and fails the run after five.

@@ -3,8 +3,10 @@
 title: Agent definitions and the agent loop
 status: todo
 type: task
+priority: normal
 created_at: 2026-12-22T21:04:24Z
-updated_at: 2026-12-22T21:04:24Z
+updated_at: 2026-12-22T21:18:13Z
+parent: segno-5qu7j
 ---
 
 Build `Agent.make` and `ask` on `effect/ai`. See "Agents" in `docs/design.md`. Start from `spikes/effect-stack/agent.ts`.
