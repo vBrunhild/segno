@@ -263,7 +263,7 @@ A source with input from other people, such as GitHub issues, needs an authoriza
 | Risk | Response |
 | --- | --- |
 | `effect/workflow` does not fit pi-durable | Test it with the spike. If it fails, keep the Effect types and write a smaller step API. |
-| Effect and pi-durable do not work inside a bundle | Test it with the spike. If it fails, save the installed packages with each version. |
+| A package does not work inside a bundle | Effect and pi-durable work, see [the spike](../spikes/bundle/README.md). Packages with native or WebAssembly files are not tested. |
 | `effect/workflow` is unstable and pi-durable is experimental | Pin exact versions. Keep each integration in one folder. |
 | `PostgresStorage` breaks when pi-durable changes | Run the storage test suite of pi-durable at each upgrade. |
 | A new server does not work with an old bundle | Keep the shared tables small and compatible. Stop the run with a clear reason. |
@@ -273,7 +273,7 @@ A source with input from other people, such as GitHub issues, needs an authoriza
 The spike has three parts, in this order:
 
 1. `PostgresStorage` passes the storage test suite of pi-durable.
-2. A bundle with Effect and pi-durable runs as a separate process.
+2. A bundle with Effect and pi-durable runs as a separate process. Done, see [the result](../spikes/bundle/README.md).
 3. A workflow with three steps and one fake agent survives a stop before and after each save.
 
 The third part succeeds if:
