@@ -64,6 +64,22 @@ Use `Effect.runPromise` only in tests and where other code needs a promise.
 
 **Give IDs a brand**, as `RunId` in `src/api.ts`, so one kind of ID cannot be passed as another.
 
+## SQL
+
+**Write queries with the `sql` template of `SqlClient`.** A value in `${}` becomes a parameter and never part of the SQL text.
+
+```ts
+sql`SELECT workflow FROM runs WHERE id = ${id}`; // sends: ... WHERE id = $1
+```
+
+**Use `sql.literal` only for fixed text from our own code**, such as a list of columns. It adds the text without a check, so never pass input to it. The same holds for `sql.unsafe`.
+
+**Pass values as parameters on a reserved connection too.** `connection.execute` takes a plain string, so write `$1` and give the value in the list of parameters.
+
+**Decode the rows with `Schema`.** Do not use `sql<Row>`, because TypeScript trusts that type without a check.
+
+**Use the helpers for queries that change in shape**, for example `sql.and` for optional filters and `sql.insert` for many rows. Write short, fixed queries as plain SQL.
+
 ## Errors
 
 **Define expected errors with `Schema.TaggedError`** and handle them by tag with `Effect.catchTag` or `Effect.catchTags`. [package]
