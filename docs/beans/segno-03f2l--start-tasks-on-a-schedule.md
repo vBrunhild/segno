@@ -1,0 +1,10 @@
+---
+# segno-03f2l
+title: Start tasks on a schedule
+status: draft
+type: task
+created_at: 2026-12-22T21:04:24Z
+updated_at: 2026-12-22T21:04:24Z
+---
+
+For example, a weekly summary of a calendar by email. Until then, a systemd timer can call `segno submit`.

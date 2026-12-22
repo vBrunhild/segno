@@ -5,13 +5,13 @@ status: draft
 type: feature
 priority: normal
 created_at: 2026-12-22T19:04:01Z
-updated_at: 2026-12-22T19:36:33Z
+updated_at: 2026-12-22T21:04:24Z
 blocked_by:
     - segno-1p9sz
     - segno-98hb0
 ---
 
-Build `Resource` with workspaces as the only resource in the first version. See "Resources" in `docs/design.md`.
+Build `Resource` with checkouts as the only resource in the first version. See "Resources" in `docs/design.md`.
 
 - [ ] Save a record before `acquire` runs, so that a crash cannot hide a resource
 - [ ] Give `acquire` a stable key, so that a second call finds the existing resource
