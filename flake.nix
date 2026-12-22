@@ -20,6 +20,7 @@
         default = pkgs.mkShell {
           buildInputs = [
             pkgs.bun
+            pkgs.postgresql
           ];
         };
       }

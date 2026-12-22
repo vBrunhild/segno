@@ -275,7 +275,7 @@ A source with input from other people, such as GitHub issues, needs an authoriza
 
 The spike has three parts, in this order:
 
-1. `PostgresStorage` passes the storage test suite of pi-durable.
+1. `PostgresStorage` passes the storage test suite of pi-durable. Done, see [the result](../spikes/postgres-storage/README.md).
 2. A bundle with Effect and pi-durable runs as a separate process. Done, see [the result](../spikes/bundle/README.md).
 3. A workflow with three steps and one fake agent survives a stop before and after each save.
 
