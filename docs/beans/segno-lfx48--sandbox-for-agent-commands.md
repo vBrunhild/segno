@@ -5,7 +5,7 @@ status: in-progress
 type: task
 priority: normal
 created_at: 2026-12-22T21:04:24Z
-updated_at: 2026-12-22T23:43:26Z
+updated_at: 2026-12-22T23:57:56Z
 parent: segno-3kyrb
 ---
 
@@ -24,3 +24,11 @@ Every agent with file tools or `bash` runs them in a sandbox. A draft of a workf
 Spike result: use Bubblewrap directly. It works on the host inside the worker namespace. In a default Podman container it works only without `--proc`. See "Sandbox" in `docs/roadmap.md`.
 
 oh-my-pi has no released sandbox. Its closed pull request https://github.com/can1357/oh-my-pi/pull/18701 also used Bubblewrap on Linux, through Microsoft MXC. Its review found file reads that did not go through the sandbox.
+
+
+- [ ] Proxy outside the sandbox with rules for host, IP range and port, off by default
+- [ ] Refuse private and local addresses that a host name resolves to
+- [ ] Save each allowed and refused connection as a run event
+- [ ] Test: a program that ignores the proxy cannot connect
+
+Shell: use the normal `bash`. The shell of oh-my-pi (`@oh-my-pi/pi-natives`) runs in the process of the agent and starts external programs as normal processes, so it does not replace the sandbox.

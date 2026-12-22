@@ -132,7 +132,7 @@ Rules for both:
 
 - Only the directory of the request is visible, and the programs that the tools need. With `read` access, the directory is read-only.
 - The sandbox gets no secrets, no home directory and no access to the Segno API or its database. A draft gets a temporary Postgres server of its own.
-- The network is off by default. A workflow can allow named hosts, for example a package registry.
+- The network is off by default. A workflow can allow hosts, IP addresses and ports for each agent. See [Network](#network).
 - Memory, processes and time have limits.
 - If the sandbox cannot start, the request fails. The tools never run without it.
 
@@ -148,7 +148,18 @@ Two rules follow for work on a repository:
 - **Each slot gets its own clone.** The workspaces of one jj repository share a store, so a sandbox with write access to that store could change all of them. A step outside the sandbox fetches the result from the clone.
 - **Files from an agent are not trusted outside the sandbox.** Hooks and configuration in the clone could run commands. Steps outside the sandbox must not run them.
 
-Not tested yet: a complete agent request in the sandbox, limits for processes and time, and a network with named hosts.
+Not tested yet: a complete agent request in the sandbox, and limits for processes and time.
+
+### Network
+
+The sandbox has no network of its own. Its only way out is a socket to a proxy that runs outside the sandbox. A probe with `curl` reached an allowed host. The proxy refused another host and an IP address, and connections that did not use the proxy failed.
+
+- A rule names a host or an IP range, and a port. Everything else is refused.
+- The proxy looks up the address of a host. It refuses private and local addresses, unless a rule names the IP range.
+- Each allowed and refused connection becomes a run event.
+- A rule cannot name a path of an HTTPS URL, because the proxy sees only the host. If a workflow needs that, give the agent a tool that makes the request.
+- A program that does not support a proxy cannot connect. It needs a tool or its own forwarded port.
+- An agent can send data to each host that a rule allows.
 
 ## Approvals
 
