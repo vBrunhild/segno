@@ -151,3 +151,42 @@ test("does not wait for a program in the background", async () => {
     omittedBytes: 0,
   });
 });
+
+test("waits when the VM accepts connections before the program listens", async () => {
+  const startingVsock = join(directory, "starting.sock");
+  let refused = 0;
+  const starting = createServer((client) => {
+    client.on("error", () => client.destroy());
+    if (refused === 3) {
+      firecracker.emit("connection", client);
+      return;
+    }
+
+    client.once("data", () => {
+      refused += 1;
+      client.end("OK 5000\n");
+    });
+  });
+  starting.listen(startingVsock);
+
+  try {
+    const result = await Effect.runPromise(
+      connectGuest(startingVsock).pipe(
+        Effect.flatMap((guest) =>
+          guest.runCommand({
+            command: "echo ready",
+            directory,
+            timeoutSeconds: 5,
+          }),
+        ),
+        Effect.scoped,
+        Effect.timeout("4 seconds"),
+      ),
+    );
+
+    expect(refused).toBe(3);
+    expect(result.output).toBe("ready\n");
+  } finally {
+    starting.close();
+  }
+});

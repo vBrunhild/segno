@@ -1,6 +1,6 @@
 /** Connects a worker to the program in its VM. */
 import { BunSocket } from "@effect/platform-bun";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Schedule } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { createConnection, type Socket as NetSocket } from "node:net";
@@ -52,12 +52,20 @@ const openVsock = (path: string) =>
     (connection) => Effect.sync(() => connection.destroy()),
   );
 
-/** Waits until the program in the VM answers. A request fails if the connection breaks. */
+const reconnectPolicy = Schedule.spaced("100 millis");
+
+/**
+ * Waits until the program in the VM answers, without a time limit.
+ * Later requests fail if the connection breaks.
+ */
 export const connectGuest = Effect.fn("connectGuest")(function* (
   socketPath: string,
 ) {
   const protocol = yield* Layer.build(
-    RpcClient.layerProtocolSocket({ retryTransientErrors: true }).pipe(
+    RpcClient.layerProtocolSocket({
+      retryTransientErrors: true,
+      retryPolicy: reconnectPolicy,
+    }).pipe(
       Layer.provide(
         Layer.effect(
           Socket.Socket,
@@ -68,5 +76,10 @@ export const connectGuest = Effect.fn("connectGuest")(function* (
     ),
   );
 
-  return yield* RpcClient.make(Guest).pipe(Effect.provide(protocol));
+  const guest = yield* RpcClient.make(Guest).pipe(Effect.provide(protocol));
+
+  // A VM that starts can accept the connection before the program listens, and then close it.
+  yield* guest.sync().pipe(Effect.retry(reconnectPolicy));
+
+  return guest;
 });
