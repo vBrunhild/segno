@@ -10,6 +10,7 @@ Build a feature only in its stage. Prepare for a later stage only if the change 
 - **Workflows live outside Segno**, in repositories that have Segno as a dependency. Segno contains only the engine and small examples.
 - **The user can always see what a run does.** The live board and the history are part of stage 1, and are ready before the first real workflow runs.
 - **The router is a workflow.** It gets saved steps, versions, tests and costs like any other workflow. The `kind` field and the rules are removed, because a caller that knows the kind can name the workflow.
+- **The builtin orchestrator agent and MCP clients use the same tools.** One toolkit defines them, so a new tool reaches both at once.
 - **Decide with a cheap model first.** A decision model answers a typed question with a confidence. If the confidence is too low, a language model or an agent decides. The email workflow and the router share this function.
 - **An agent can run a draft of a workflow, but only the user can make it live.**
 - **Each external service has an interface, a real implementation and a fake.** Unit tests and drafts use the fake. See "Services" in [the coding guidelines](coding.md).
@@ -27,6 +28,7 @@ A typical workflow prepares a checkout, asks a worker agent, runs the checks and
 | Sandbox spike | First, because the result can change the design. See [Sandbox](#sandbox). |
 | Remove `kind` and the rules | A submission names its workflow. |
 | Run events | The start and end of each step, agent turns, tool calls, cost, logs and errors, in one table. The API sends new events to clients as they arrive. |
+| Telemetry | Time, tokens, CPU, memory and disk of each step. See [Telemetry](#telemetry). |
 | Live board and history | Shows runs in progress, the current step or tool and its duration, turns, cost, past runs and their conversations. |
 | CLI | `serve`, `submit`, `status`, `cancel`. |
 | Worker limit | Counts only runs that need a process now. |
@@ -62,7 +64,7 @@ Result: agents can see and control what Segno does, and Segno is safe to leave r
 
 | Feature | Notes |
 | --- | --- |
-| MCP server, first part | List workflows and runs, read state and logs, start and cancel runs. |
+| MCP server, first part | List workflows and runs, read state, logs and telemetry, start and cancel runs. The tools are one toolkit, which the orchestrator agent uses in stage 4. |
 | Tokens with roles | An agent token cannot approve. See [Approvals](#approvals). |
 | Schedules | Create, list and delete them through the API, the CLI and MCP. |
 | Saved bundles | Each run continues on the code that it started with. |
@@ -72,9 +74,9 @@ Result: agents can see and control what Segno does, and Segno is safe to leave r
 
 Until saved bundles exist, finish or cancel all runs of a workflow before its code changes.
 
-## Stage 4: router
+## Stage 4: router and orchestrator agent
 
-Result: the user or an agent sends free text, and Segno finds the right work.
+Result: the user or an agent sends free text, and Segno finds the right work. The user can also talk to an agent that controls Segno.
 
 | Feature | Notes |
 | --- | --- |
@@ -82,6 +84,8 @@ Result: the user or an agent sends free text, and Segno finds the right work.
 | `Route` | `decide` picks a workflow from the catalog. If it is not sure, an agent decides. |
 | Ask the user | `approve` in the CLI, a list of waiting questions, and answers that contain text. |
 | Message to an existing run | The router can add information to work that is in progress. |
+| Orchestrator agent | Lists, inspects, starts, schedules and cancels work with the tools of the MCP server. See [Orchestrator agent](#orchestrator-agent). |
+| AG-UI endpoint | The user talks to the orchestrator agent through it. The answer arrives as server-sent events. |
 
 The router can start a workflow, add to a run, ask the user or ignore the message. Code validates the input before the run starts.
 
@@ -94,7 +98,7 @@ Result: an agent creates or edits a workflow through MCP, tests it, and the user
 | Drafts | A draft has its own bundle and never replaces the live version. |
 | Sandbox for a whole worker | Required before the first draft runs. See [Sandbox](#sandbox). |
 | Test runs | Use the fake of each service, no secrets and a separate database. |
-| MCP server, second part | Create, edit, check and test a draft. |
+| MCP server, second part | Create, edit, check and test a draft. The orchestrator agent gets these tools too. |
 | Approval of a draft | The user sees the diff and the test results. |
 
 A worker today can read the files of the user and has the address of the Segno database. Without a sandbox, a draft could read secrets and approve itself.
@@ -164,6 +168,34 @@ The sandbox has no network of its own. Its only way out is a socket to a proxy t
 - A program that does not support a proxy cannot connect. It needs a tool or its own forwarded port.
 - An agent can send data to each host that a rule allows.
 
+## Telemetry
+
+Segno records what each step used. The recording starts in stage 1, because nobody can measure a past run again. The board, the API and the MCP tools show the numbers for each step and for the whole run.
+
+| Measure | Source |
+| --- | --- |
+| Time | Start and end of each step. The time that a run waits, for example for an approval, is separate. |
+| Tokens and cost | Each model reply: input, output, cache reads, cache writes, and the model. |
+| CPU, peak memory and disk of a command | The guest program measures each command in the VM. |
+| CPU, memory and disk of a VM | The control group of the VM on the host. This includes the databases and the web server in the VM. |
+| CPU and memory of a worker | The control group of the worker. |
+
+Steps that run at the same time in one worker share its process. Segno cannot divide the CPU and memory of the worker between them, so it shows these numbers for the run and not for each step.
+
+A repeated step keeps the numbers of each attempt. Otherwise a crash would hide its cost.
+
+## Orchestrator agent
+
+The orchestrator agent is builtin. It answers questions about Segno and controls it for the user.
+
+- **Tools:** the toolkit of the MCP server. `McpServer.toolkit` of Effect serves the same `Toolkit` that an agent uses. The agent gets each tool in the stage that adds it. Editing workflows comes in stage 5, as drafts.
+- **Endpoint:** `AgUiServer.endpoint` of Effect adds an [AG-UI](https://effect.website/docs/v4/api/effect/ai/AgUi) endpoint to our HTTP API. The client sends a `POST` request and reads server-sent events. The endpoint requires the token, like all others.
+- **Rights:** the agent has the role of an agent. It cannot approve a run or make a draft live, even if the user asks for it in the chat. The user does that outside the conversation.
+- **Instructions from the client are ignored.** `AgUi.toPrompt` drops them by default.
+- **Untrusted text:** logs and results can contain text from emails or web pages that tries to give instructions. The tools check the rights, not the agent.
+
+The router chooses the work for one message without a conversation. The orchestrator agent can call it, or start a workflow directly.
+
 ## Approvals
 
 An agent must not approve its own work. A separate token stops an agent that uses MCP. It does not stop an agent that can read the token of the user from a file, for example the settings of the CLI on a laptop.
@@ -171,4 +203,5 @@ An agent must not approve its own work. A separate token stops an agent that use
 ## Open questions
 
 1. Where does the source of a workflow live? Proposal: in a Git or jj repository, so a draft is a change with a normal diff.
-2. Can an MCP agent start every live workflow, or only those that the user allows?
+2. Can an agent start every live workflow, or only those that the user allows? This applies to MCP clients and to the orchestrator agent.
+3. Where does the conversation with the orchestrator agent live? AG-UI clients send the whole conversation with each request. Proposal: Segno saves it and trusts only its own copy, so a client cannot invent earlier tool results.
