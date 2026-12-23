@@ -17,6 +17,7 @@ import {
 } from "effect/workflow";
 import type { RunId } from "./api.ts";
 import { shardGroupOfRun } from "./engine.ts";
+import type { RunVms } from "./vm/run-vms.ts";
 
 export const approvalSignal = (name: string) =>
   DurableDeferred.make(`approval/${name}`);
@@ -47,7 +48,7 @@ export type RunnableWorkflow = {
   readonly layer: Layer.Layer<
     never,
     never,
-    WorkflowEngine.WorkflowEngine | SqlClient.SqlClient
+    WorkflowEngine.WorkflowEngine | SqlClient.SqlClient | RunVms
   >;
 
   /** Does nothing if the run already started. */
@@ -84,6 +85,7 @@ export function implementWorkflow<
     | WorkflowEngine.WorkflowEngine
     | WorkflowEngine.WorkflowInstance
     | SqlClient.SqlClient
+    | RunVms
     | Scope.Scope
   >,
 ): RunnableWorkflow {

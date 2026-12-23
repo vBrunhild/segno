@@ -6,6 +6,7 @@ import { Activity, Workflow } from "effect/workflow";
 import { appendFileSync } from "node:fs";
 import { messageStorageLayer } from "../engine.ts";
 import { runProcessWorker } from "../process-worker.ts";
+import { RunVms } from "../vm/run-vms.ts";
 import { implementWorkflow, waitForApproval } from "../workflow.ts";
 import {
   Approve,
@@ -15,6 +16,7 @@ import {
   Progress,
   readLog,
   TestInput,
+  UseVm,
 } from "./workflows.ts";
 
 const write = (log: string, line: string) => appendFileSync(log, `${line}\n`);
@@ -157,6 +159,33 @@ runProcessWorker(
             }),
           });
         }
+      }),
+    ),
+
+    implementWorkflow(UseVm, ({ log }) =>
+      Activity.make({
+        name: "use-vm",
+        success: UseVm.successSchema,
+        execute: Effect.gen(function* () {
+          const vms = yield* RunVms;
+          const { guest, restarted } = yield* vms.start({
+            name: "main",
+            image: "test",
+          });
+
+          if (!readLog(log).includes("stopped")) {
+            write(log, "stopped");
+            process.exit(1);
+          }
+
+          const { output } = yield* guest.runCommand({
+            command: "echo hello",
+            directory: "/",
+            timeoutSeconds: 5,
+          });
+
+          return { restarted, output };
+        }).pipe(Effect.scoped, Effect.orDie),
       }),
     ),
 

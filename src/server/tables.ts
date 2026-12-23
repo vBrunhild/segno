@@ -52,11 +52,25 @@ const addWorkers = Effect.gen(function* () {
   `;
 });
 
+const addVirtualMachines = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`
+    CREATE TABLE virtual_machines (
+      run_id uuid NOT NULL REFERENCES runs (id),
+      name text NOT NULL,
+      image text NOT NULL,
+      PRIMARY KEY (run_id, name)
+    )
+  `;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
       "0001_create_runs": createRuns,
       "0002_add_workers": addWorkers,
+      "0003_add_virtual_machines": addVirtualMachines,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

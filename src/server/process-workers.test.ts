@@ -11,6 +11,9 @@ import { RequestId, type Run, type RunId } from "../api.ts";
 import { makeRegistry, registerWorkflow } from "../registry.ts";
 import { connect } from "../testing/client.ts";
 import { startPostgres } from "../testing/postgres.ts";
+import { startFakeVmd } from "../testing/vmd.ts";
+import type { VmSettings } from "../vm/settings.ts";
+import { ImageId } from "../vm/vmd.ts";
 import {
   Approve,
   Background,
@@ -19,6 +22,7 @@ import {
   Progress,
   readLog,
   type TestInput,
+  UseVm,
 } from "../testing/workflows.ts";
 import { apiLayer } from "./server.ts";
 import { processWorkersLayer } from "./process-workers.ts";
@@ -37,6 +41,7 @@ const registry = makeRegistry({
     registerWorkflow(Background, "Leaves a command behind"),
     registerWorkflow(Progress, "Crashes between saved steps"),
     registerWorkflow(Fail, "Fails"),
+    registerWorkflow(UseVm, "Uses a VM"),
   ],
   rules: {},
 });
@@ -55,6 +60,7 @@ afterAll(async () => {
 /** Runs a test against a server that starts workers. */
 async function withProcessWorkers<A, E>(
   body: Effect.Effect<A, E, HttpClient.HttpClient | SqlClient.SqlClient>,
+  vms: VmSettings = { socket: "/nonexistent", images: {} },
 ): Promise<A> {
   const { url } = await postgres.createDatabase();
   const databaseUrl = Redacted.make(url);
@@ -62,6 +68,7 @@ async function withProcessWorkers<A, E>(
   const layer = processWorkersLayer({
     command: PROCESS_WORKER,
     databaseUrl,
+    vms,
   }).pipe(
     Layer.provideMerge(apiLayer(registry, Redacted.make(TOKEN))),
     Layer.provide(BunServices.layer),
@@ -394,3 +401,37 @@ test(
     ),
   20_000,
 );
+
+test("the next worker starts the VM of a stopped worker again", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vm-"));
+  const guestSocket = join(directory, "guest.sock");
+  const program = Bun.spawn(
+    [process.execPath, join(import.meta.dir, "../vm/guest-program.ts")],
+    { env: { ...process.env, SEGNO_GUEST_SOCKET: guestSocket } },
+  );
+  const vmd = startFakeVmd({ directory, guestSocket });
+  const image = ImageId.make(`sha256:${"a".repeat(64)}`);
+
+  try {
+    await withProcessWorkers(
+      Effect.gen(function* () {
+        const { id } = yield* submit("UseVm");
+
+        expect(yield* waitFor(id, ...ended)).toMatchObject({
+          status: "succeeded",
+          result: { restarted: true, output: "hello\n" },
+        });
+        expect(vmd.requests[0]).toEqual({
+          request: "start",
+          image,
+          vm: `${id}-main`,
+        });
+      }),
+      { socket: vmd.socket, images: { test: image } },
+    );
+  } finally {
+    vmd.close();
+    program.kill("SIGKILL");
+    await rm(directory, { recursive: true });
+  }
+}, 20_000);

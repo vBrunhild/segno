@@ -1,4 +1,5 @@
 import { Config, Schema } from "effect";
+import { VmSettings } from "../vm/settings.ts";
 
 /** Read once at the start, so a missing or invalid setting stops the server. */
 export const Settings = Config.all({
@@ -17,4 +18,5 @@ export const Settings = Config.all({
     ),
     "SEGNO_PORT",
   ).pipe(Config.withDefault(4747)),
+  vms: VmSettings,
 });

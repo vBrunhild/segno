@@ -230,3 +230,14 @@ test("the server does not start without a token or without Postgres", async () =
     }),
   ).toContain("SqlError");
 });
+
+test("the server does not start with an invalid image ID", async () => {
+  const error = await startError({
+    SEGNO_TOKEN: TOKEN,
+    SEGNO_DATABASE_URL: "postgres://segno@127.0.0.1:1/segno",
+    SEGNO_PORT: "0",
+    SEGNO_VM_IMAGES: '{"app":"sha256:abc"}',
+  });
+
+  expect(error).toContain("SEGNO_VM_IMAGES");
+});

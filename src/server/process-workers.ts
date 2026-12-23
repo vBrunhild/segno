@@ -13,6 +13,7 @@ import { SqlClient } from "effect/sql";
 import { RunId } from "../api.ts";
 import { selectRunsWithWork, selectSavedSteps } from "../engine.ts";
 import { EXIT_LOCKED } from "../process-worker.ts";
+import { vmEnvironment, type VmSettings } from "../vm/settings.ts";
 
 const MAX_CRASHES = 5;
 
@@ -37,6 +38,7 @@ export const processWorkersLayer = (options: {
   /** A program that calls `runProcessWorker`. */
   readonly command: ReadonlyArray<string>;
   readonly databaseUrl: Redacted.Redacted;
+  readonly vms: VmSettings;
 }) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -61,6 +63,7 @@ export const processWorkersLayer = (options: {
               HOME,
               SEGNO_RUN_ID: runId,
               SEGNO_DATABASE_URL: options.databaseUrl,
+              ...vmEnvironment(options.vms),
             },
             stdin: "ignore",
             stdout: "inherit",

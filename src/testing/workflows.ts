@@ -47,6 +47,13 @@ export const Progress = Workflow.make("Progress", {
   idempotencyKey,
 });
 
+/** Its first worker stops while the VM runs. */
+export const UseVm = Workflow.make("UseVm", {
+  payload: input,
+  success: Schema.Struct({ restarted: Schema.Boolean, output: Schema.String }),
+  idempotencyKey,
+});
+
 export const Fail = Workflow.make("Fail", {
   payload: input,
   error: Schema.String,

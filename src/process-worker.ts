@@ -1,5 +1,5 @@
 /** The program of a worker. It works on one run until the run ends or waits, then exits. */
-import { BunRuntime } from "@effect/platform-bun";
+import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
 import { Config, Effect, Layer, Schedule, Schema } from "effect";
 import { SqlClient } from "effect/sql";
@@ -9,6 +9,8 @@ import {
   selectRunsWithWork,
   processWorkerEngineLayer,
 } from "./engine.ts";
+import { RunVms } from "./vm/run-vms.ts";
+import { VmSettings } from "./vm/settings.ts";
 import type { RunnableWorkflow, RunOutcome } from "./workflow.ts";
 
 /** Another worker still has the run. */
@@ -17,6 +19,7 @@ export const EXIT_LOCKED = 3;
 const ProcessWorkerSettings = Config.all({
   runId: Config.schema(RunId, "SEGNO_RUN_ID"),
   databaseUrl: Config.Redacted("SEGNO_DATABASE_URL"),
+  vms: VmSettings,
 });
 
 const decodeLock = Schema.decodeUnknownEffect(
@@ -98,7 +101,7 @@ export function runProcessWorker(
   workflows: ReadonlyArray<RunnableWorkflow>,
   storage: typeof messageStorageLayer = messageStorageLayer,
 ): void {
-  const work = Effect.fn("work")(function* (runId: RunId) {
+  const work = Effect.fn("work")(function* (runId: RunId, vms: VmSettings) {
     const sql = yield* SqlClient.SqlClient;
     yield* holdLock(runId);
 
@@ -121,6 +124,8 @@ export function runProcessWorker(
       Effect.provide(
         workflow.layer.pipe(
           Layer.provideMerge(processWorkerEngineLayer(runId, storage)),
+          Layer.provide(RunVms.layer(runId, vms)),
+          Layer.provide(BunServices.layer),
         ),
       ),
     );
@@ -129,8 +134,8 @@ export function runProcessWorker(
   }, Effect.scoped);
 
   ProcessWorkerSettings.pipe(
-    Effect.flatMap(({ runId, databaseUrl }) =>
-      work(runId).pipe(
+    Effect.flatMap(({ runId, databaseUrl, vms }) =>
+      work(runId, vms).pipe(
         Effect.provide(PgClient.layer({ url: databaseUrl, maxConnections: 4 })),
       ),
     ),

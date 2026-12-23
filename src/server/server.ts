@@ -56,8 +56,12 @@ export const serverLayer = (
   processWorkerCommand: ReadonlyArray<string>,
 ) =>
   Layer.unwrap(
-    Effect.map(Settings, ({ token, databaseUrl, hostname, port }) =>
-      processWorkersLayer({ command: processWorkerCommand, databaseUrl }).pipe(
+    Effect.map(Settings, ({ token, databaseUrl, hostname, port, vms }) =>
+      processWorkersLayer({
+        command: processWorkerCommand,
+        databaseUrl,
+        vms,
+      }).pipe(
         Layer.provideMerge(apiLayer(registry, token)),
         Layer.provide(BunServices.layer),
         Layer.provide(PgClient.layer({ url: databaseUrl })),
