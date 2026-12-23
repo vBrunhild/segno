@@ -280,6 +280,23 @@ If an agent fails, for example at its turn limit, the VM keeps running and the w
 
 Not in the first version: a clean copy after a restart, a run that fails after a restart, and a VM that keeps running while its run waits.
 
+### Steps in a repository
+
+The repository in a VM is a normal `jj` repository with Git storage, on the disk of the VM. After each step that changes files:
+
+1. Segno runs `jj commit` in the VM, then `sync`.
+2. The host fetches the commit into its own copy of the repository. The finished steps survive if the disk of the VM is lost.
+3. Segno saves the commit ID with the step. A later step can go back to it with `jj restore` or `jj new`.
+
+A crash during a commit can leave empty files in `.git` and `.jj`, and `jj` then refuses to work. So after each later start of the VM, Segno makes the repository new before `onRestart`:
+
+1. It deletes the empty files in `.git`, and deletes `.jj` and the Git index.
+2. It sets `HEAD` to the commit of the last saved step and runs `jj git init --colocate`.
+
+The files in the working copy stay as they are. The operation log of `jj` is lost, so `jj undo` cannot go back past a restart.
+
+The file system of the repository uses the ext4 option `nodelalloc`, which makes this damage less likely.
+
 ### Later resources
 
 - Locks between runs. A run keeps its lock while it waits for a person.
