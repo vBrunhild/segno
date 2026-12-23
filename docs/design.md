@@ -268,10 +268,12 @@ A workflow can set the retention when it creates a resource. By default, Segno d
 
 An agent with file tools or `bash` works in a Firecracker micro VM. The loop of the agent runs in the worker, and only its tools run in the VM. The worker is a normal process, because it holds the model keys and the address of the database.
 
+The root service `segno-vmd` starts the VM from an image that root imported. A workflow uses a readable image name. The settings file maps this name to an image ID, which is a hash of the content. A run saves the ID before it starts the VM for the first time, and each later start uses the saved ID. A change of the settings affects only new runs.
+
 The write disks of the VM are the resource. The VM itself is a process of the worker:
 
 - If the worker stops for any reason, the kernel stops the VM too. The disks stay until the release.
-- The first start restores a snapshot. Each later start boots from the disks, because the snapshot no longer matches them.
+- The first start copies the write disks of the image. Each later start boots from these copies. There are no snapshots, because Firecracker does not defend against a crafted one.
 - Segno runs `sync` in the VM before it saves a step that used the VM.
 - After each later start, Segno calls `onRestart` of the workflow before the next step uses the VM. This code can reset a database or start a program again. It must be safe to run twice.
 - If only the VM stops, the worker starts it again in the same way. The agent learns that its command was interrupted.
