@@ -1,0 +1,72 @@
+/** Connects a worker to the program in its VM. */
+import { BunSocket } from "@effect/platform-bun";
+import { Effect, Layer } from "effect";
+import { RpcClient, RpcSerialization } from "effect/rpc";
+import { Socket } from "effect/socket";
+import { createConnection, type Socket as NetSocket } from "node:net";
+import { Guest, GUEST_PORT } from "./guest.ts";
+
+/** Firecracker connects to a port of the VM after the line "CONNECT <port>" and answers "OK ...". */
+const openVsock = (path: string) =>
+  Effect.acquireRelease(
+    Effect.callback<NetSocket, Socket.SocketError>((resume) => {
+      const connection = createConnection({ path });
+      let answer = "";
+
+      const fail = (cause: unknown) => {
+        connection.destroy();
+        resume(
+          Effect.fail(
+            new Socket.SocketError({
+              reason: new Socket.SocketOpenError({ kind: "Unknown", cause }),
+            }),
+          ),
+        );
+      };
+      const onClose = () => fail(new Error("The VM closed the connection"));
+
+      // Reads single bytes, so that data after the answer stays in the connection.
+      const onReadable = () => {
+        for (;;) {
+          const byte: Buffer | null = connection.read(1);
+          if (byte === null) return;
+
+          answer += byte.toString("latin1");
+          if (answer.endsWith("\n")) break;
+        }
+
+        connection.off("readable", onReadable);
+        connection.off("close", onClose);
+        if (!answer.startsWith("OK ")) return fail(new Error(answer.trim()));
+
+        resume(Effect.succeed(connection));
+      };
+
+      connection.on("error", fail);
+      connection.on("close", onClose);
+      connection.on("readable", onReadable);
+      connection.write(`CONNECT ${GUEST_PORT}\n`);
+
+      return Effect.sync(() => connection.destroy());
+    }),
+    (connection) => Effect.sync(() => connection.destroy()),
+  );
+
+/** Waits until the program in the VM answers. A request fails if the connection breaks. */
+export const connectGuest = Effect.fn("connectGuest")(function* (
+  socketPath: string,
+) {
+  const protocol = yield* Layer.build(
+    RpcClient.layerProtocolSocket({ retryTransientErrors: true }).pipe(
+      Layer.provide(
+        Layer.effect(
+          Socket.Socket,
+          BunSocket.fromDuplex(openVsock(socketPath)),
+        ),
+      ),
+      Layer.provide(RpcSerialization.layerNdjson),
+    ),
+  );
+
+  return yield* RpcClient.make(Guest).pipe(Effect.provide(protocol));
+});
