@@ -13,7 +13,7 @@ import { connect } from "../testing/client.ts";
 import { startPostgres } from "../testing/postgres.ts";
 import { startFakeVmd } from "../testing/vmd.ts";
 import type { VmSettings } from "../vm/settings.ts";
-import { ImageId } from "../vm/vmd.ts";
+import { ImageId, VmId } from "../vm/vmd.ts";
 import {
   Approve,
   Background,
@@ -424,7 +424,7 @@ test("the next worker starts the VM of a stopped worker again", async () => {
         expect(vmd.requests[0]).toEqual({
           request: "start",
           image,
-          vm: `${id}-main`,
+          vm: VmId.make(`${id}-main`),
         });
       }),
       { socket: vmd.socket, images: { test: image } },

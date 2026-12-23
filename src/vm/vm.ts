@@ -1,5 +1,5 @@
 /** Starts a VM and connects to the program in it. */
-import { Effect, FileSystem, Schedule, Schema } from "effect";
+import { Effect, Exit, FileSystem, Schedule, Schema, Scope } from "effect";
 import { connectGuest } from "./guest-client.ts";
 import { type ImageId, requestStart, type VmId } from "./vmd.ts";
 
@@ -9,6 +9,17 @@ export class GuestNotReady extends Schema.TaggedError<
   GuestNotReady,
   { readonly brand: unique symbol }
 >()("GuestNotReady", { vm: Schema.String, reason: Schema.String }) {}
+
+/** Closes what the effect opened: at once if it fails, else with the scope of the caller. */
+const closeOnFailure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.fork(yield* Effect.scope);
+
+    return yield* effect.pipe(
+      Scope.provide(scope),
+      Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+    );
+  });
 
 /** The VM stops with the scope. Changes that the guest did not `sync` before can be lost. */
 export const startVm = Effect.fn("startVm")(function* (options: {
@@ -24,11 +35,12 @@ export const startVm = Effect.fn("startVm")(function* (options: {
 
   // The service does not report a VM that stops by itself, but it removes the socket.
   const socketRemoved = fs.exists(vsock).pipe(
+    // During the removal, the directory of the socket can already belong to root.
+    Effect.orElseSucceed(() => false),
     Effect.repeat({
       until: (exists) => !exists,
       schedule: Schedule.spaced("100 millis"),
     }),
-    Effect.orDie,
   );
 
   const guest = yield* connectGuest(vsock).pipe(
@@ -42,4 +54,4 @@ export const startVm = Effect.fn("startVm")(function* (options: {
   );
 
   return { guest, restarted };
-});
+}, closeOnFailure);

@@ -99,24 +99,61 @@ test("waits for the old VM to stop", async () => {
   expect(vmd.requests).toHaveLength(3);
 });
 
-test("gives up on a VM that does not stop", async () => {
+/** Returns the error of the start and the seconds that passed on the test clock. */
+const failedStart = Effect.gen(function* () {
+  const starting = yield* start().pipe(Effect.flip, Effect.forkChild);
+  let seconds = 0;
+
+  // The answers come from a real socket, so the clock moves in small steps.
+  while (starting.pollUnsafe() === undefined) {
+    yield* TestClock.adjust("1 second");
+    yield* TestClock.withLive(Effect.sleep("5 millis"));
+    seconds += 1;
+  }
+
+  return { error: yield* Fiber.join(starting), seconds };
+});
+
+test("gives up after 30 seconds on a VM that does not stop", async () => {
   vmd.nextAnswers.push(...Array.from({ length: 1000 }, () => IN_USE));
 
-  const error = await run(
-    Effect.gen(function* () {
-      const starting = yield* start().pipe(Effect.flip, Effect.forkChild);
-
-      // The answers come from a real socket, so the clock moves in small steps.
-      while (starting.pollUnsafe() === undefined) {
-        yield* TestClock.adjust("1 second");
-        yield* TestClock.withLive(Effect.sleep("1 millis"));
-      }
-
-      return yield* Fiber.join(starting);
-    }).pipe(Effect.provide(TestClock.layer())),
+  const { error, seconds } = await run(
+    failedStart.pipe(Effect.provide(TestClock.layer())),
   );
 
   expect(error._tag).toBe("VmInUse");
+  expect(seconds).toBeWithin(30, 36);
+});
+
+test("stops a VM whose program does not answer for 60 seconds", async () => {
+  program.kill("SIGKILL");
+  await program.exited;
+
+  await run(
+    Effect.gen(function* () {
+      const { error, seconds } = yield* failedStart;
+
+      expect(error).toMatchObject({
+        _tag: "GuestNotReady",
+        reason: "No answer after 60 seconds",
+      });
+      expect(seconds).toBeWithin(60, 66);
+
+      // The scope of the caller is still open.
+      yield* TestClock.withLive(until(() => vmd.running.size === 0));
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+});
+
+test("a start with a time limit closes its connection at once", async () => {
+  vmd.nextAnswers.push("silence");
+
+  await run(
+    Effect.gen(function* () {
+      yield* start().pipe(Effect.timeoutOption("100 millis"));
+      yield* until(() => vmd.connections.size === 0);
+    }),
+  );
 });
 
 test.each([

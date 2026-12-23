@@ -268,11 +268,11 @@ A workflow can set the retention when it creates a resource. By default, Segno d
 
 An agent with file tools or `bash` works in a Firecracker micro VM. The loop of the agent runs in the worker, and only its tools run in the VM. The worker is a normal process, because it holds the model keys and the address of the database.
 
-The root service `segno-vmd` starts the VM from an image that root imported. A workflow uses a readable image name. The setting `SEGNO_VM_IMAGES` maps this name to an image ID, which is a hash of the content, for example `{"web-app":"sha256:…"}`. A run saves the ID before it starts a VM for the first time, and each later start of this VM uses the saved ID. A change of the setting affects only VMs that did not start yet.
+The root service `segno-vmd` starts the VM from an image that root imported. A workflow uses a readable image name. The setting `SEGNO_VM_IMAGES` maps this name to an image ID, which is a hash of the content, for example `{"web-app":"sha256:…"}`. A run saves the ID before it tries to start a VM for the first time, and each later try uses the saved ID, also if the first one failed. A change of the setting affects only VMs without a saved ID.
 
-The write disks of the VM are the resource. The VM itself is a process of the worker:
+The write disks of the VM are the resource. The VM itself lives only as long as the connection of the worker to `segno-vmd`:
 
-- If the worker stops for any reason, the kernel stops the VM too. The disks stay until the release.
+- If the worker stops for any reason, the kernel closes the connection and `segno-vmd` stops the VM. The disks stay until the release.
 - The first start copies the write disks of the image. Each later start boots from these copies. There are no snapshots yet. See [Sandbox](roadmap.md#sandbox).
 - Segno runs `sync` in the VM before it saves a step that used the VM.
 - After each later start, Segno calls `onRestart` of the workflow before the next step uses the VM. This code can reset a database or start a program again. It must be safe to run twice.

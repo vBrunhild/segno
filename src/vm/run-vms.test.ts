@@ -15,6 +15,8 @@ import { ImageId } from "./vmd.ts";
 
 const OLD = ImageId.make(`sha256:${"a".repeat(64)}`);
 const NEW = ImageId.make(`sha256:${"b".repeat(64)}`);
+const RUN = RunId.make(crypto.randomUUID());
+const OTHER_RUN = RunId.make(crypto.randomUUID());
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 beforeAll(async () => {
@@ -27,7 +29,7 @@ async function withVmd<A, E>(
   body: (
     start: (
       images: Record<string, ImageId>,
-      name?: string,
+      vm?: { readonly run?: RunId; readonly name?: string },
     ) => Effect.Effect<string, never, SqlClient.SqlClient>,
     requests: ReadonlyArray<unknown>,
   ) => Effect.Effect<A, E, SqlClient.SqlClient>,
@@ -40,13 +42,13 @@ async function withVmd<A, E>(
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        const runId = RunId.make(crypto.randomUUID());
-        yield* sql`
-          INSERT INTO runs (id, workflow, work_key, attempt, status, input)
-          VALUES (${runId}, 'w', 'k', 1, 'running', '{}')
-        `;
+        for (const id of [RUN, OTHER_RUN])
+          yield* sql`
+            INSERT INTO runs (id, workflow, work_key, attempt, status, input)
+            VALUES (${id}, 'w', ${id}, 1, 'running', '{}')
+          `;
 
-        yield* body((images, name = "main") => {
+        yield* body((images, { run = RUN, name = "main" } = {}) => {
           vmd.nextAnswers.push(refusal("vm_limit_reached"));
 
           return Effect.gen(function* () {
@@ -60,7 +62,7 @@ async function withVmd<A, E>(
             Effect.scoped,
             Effect.orDie,
             Effect.provide(
-              RunVms.layer(runId, { socket: vmd.socket, images }).pipe(
+              RunVms.layer(run, { socket: vmd.socket, images }).pipe(
                 Layer.provide(BunServices.layer),
               ),
             ),
@@ -86,12 +88,14 @@ test("a VM keeps its image when the settings change", () =>
       yield* start({ app: OLD });
       yield* start({ app: NEW });
       yield* start({});
-      yield* start({ app: NEW }, "other");
+      yield* start({ app: NEW }, { name: "other" });
+      yield* start({ app: NEW }, { run: OTHER_RUN });
 
       expect(requests).toMatchObject([
         { image: OLD },
         { image: OLD },
         { image: OLD },
+        { image: NEW },
         { image: NEW },
       ]);
     }),
