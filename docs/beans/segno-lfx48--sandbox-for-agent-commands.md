@@ -5,7 +5,7 @@ status: in-progress
 type: task
 priority: normal
 created_at: 2026-12-22T21:04:24Z
-updated_at: 2026-12-23T01:40:20Z
+updated_at: 2026-12-23T01:41:56Z
 parent: segno-3kyrb
 ---
 
@@ -35,3 +35,11 @@ To build:
 - [ ] Rules for hosts, IP ranges and ports, off by default
 - [ ] Save each allowed and refused connection as a run event
 - [ ] Try a separate user ID for each VM
+
+
+Proposal for the life of a VM, not confirmed yet:
+
+- The VM belongs to the worker and stops with it, so a suspended run still has no process.
+- The handle of the resource is the directory with the write disks.
+- The first start uses the snapshot. Each later start boots from the write disks.
+- Segno runs `sync` in the VM before it saves a step that changed files.
