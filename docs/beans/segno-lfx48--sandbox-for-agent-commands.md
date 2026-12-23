@@ -5,7 +5,7 @@ status: in-progress
 type: task
 priority: normal
 created_at: 2026-12-22T21:04:24Z
-updated_at: 2026-12-22T23:57:56Z
+updated_at: 2026-12-23T01:17:10Z
 parent: segno-3kyrb
 ---
 
@@ -32,3 +32,13 @@ oh-my-pi has no released sandbox. Its closed pull request https://github.com/can
 - [ ] Test: a program that ignores the proxy cannot connect
 
 Shell: use the normal `bash`. The shell of oh-my-pi (`@oh-my-pi/pi-natives`) runs in the process of the agent and starts external programs as normal processes, so it does not replace the sandbox.
+
+
+
+Decision: agents run in a Firecracker micro VM, not in Bubblewrap alone, because Bubblewrap shares the kernel of the host. The Bubblewrap items above are out of date. Results: `spikes/micro-vm/README.md`.
+
+- [ ] Start Firecracker through `jailer`
+- [ ] Set the clock after each restore
+- [ ] Give each copy new random state before it creates secrets
+- [ ] Replace the root test shell with a guest program that has narrow tools
+- [ ] Update "Sandbox" in `docs/roadmap.md`
