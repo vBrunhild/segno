@@ -224,7 +224,7 @@ The first version supports only checkouts.
 
 ## Resources
 
-A resource still exists after a process stops, so Segno must save it and clean it up. The first version has one resource: the checkout.
+A resource still exists after a process stops, so Segno must save it and clean it up. The first version has two resources: the checkout and the virtual machine.
 
 This example shows the intended style:
 
@@ -263,6 +263,22 @@ const CheckoutLive = Checkout.toLayer({
 4. If `release` fails, Segno tries again. If it still fails, `segno resources` shows the resource as stuck.
 
 A workflow can set the retention when it creates a resource. By default, Segno deletes a checkout after a run succeeds. It keeps the checkout for 7 days after a run fails or is cancelled. The settings file can change the duration.
+
+### Virtual machines
+
+An agent with file tools or `bash` works in a Firecracker micro VM. The loop of the agent runs in the worker, and only its tools run in the VM. The worker is a normal process, because it holds the model keys and the address of the database.
+
+The write disks of the VM are the resource. The VM itself is a process of the worker:
+
+- If the worker stops for any reason, the kernel stops the VM too. The disks stay until the release.
+- The first start restores a snapshot. Each later start boots from the disks, because the snapshot no longer matches them.
+- Segno runs `sync` in the VM before it saves a step that used the VM.
+- After each later start, Segno calls `onRestart` of the workflow before the next step uses the VM. This code can reset a database or start a program again. It must be safe to run twice.
+- If only the VM stops, the worker starts it again in the same way. The agent learns that its command was interrupted.
+
+If an agent fails, for example at its turn limit, the VM keeps running and the workflow decides what to do.
+
+Not in the first version: a clean copy after a restart, a run that fails after a restart, and a VM that keeps running while its run waits.
 
 ### Later resources
 

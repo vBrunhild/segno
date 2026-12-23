@@ -5,7 +5,7 @@ status: in-progress
 type: task
 priority: normal
 created_at: 2026-12-22T21:04:24Z
-updated_at: 2026-12-23T01:41:56Z
+updated_at: 2026-12-23T01:53:05Z
 parent: segno-3kyrb
 ---
 
@@ -43,3 +43,13 @@ Proposal for the life of a VM, not confirmed yet:
 - The handle of the resource is the directory with the write disks.
 - The first start uses the snapshot. Each later start boots from the write disks.
 - Segno runs `sync` in the VM before it saves a step that changed files.
+
+
+Decided (this replaces the proposal above):
+
+- The VM stops with its worker. The write disks are the resource and stay until the release.
+- After a restart, the VM boots from its disks and `onRestart` of the workflow runs. The same holds if only the VM stops.
+- The worker stays a normal process outside the VM. For drafts, the worker later gets a VM of its own.
+- [x] Spike: the VM stops when the worker is killed
+- [ ] The server starts each worker in a systemd scope with limits for memory and processes
+- [ ] Decide what replaces the systemd scope in a container
