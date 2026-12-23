@@ -136,19 +136,22 @@ Rules for both:
 - Memory, processes and time have limits.
 - If the sandbox cannot start, the request fails. The tools never run without it.
 
-Segno uses Bubblewrap directly. Short probes on the host, on 2026-12-22, showed:
+Each sandbox is a Firecracker micro VM, because Bubblewrap alone shares the kernel of the host. A workflow gets the VM as a resource, and an agent with file tools or `bash` cannot start without one. The spike in `spikes/micro-vm/` showed:
 
-- It works inside the PID namespace of a worker. A command sees only its own processes, no home directory and no network.
-- A symbolic link to a file outside the directory does not open. The file tools must therefore also run in the sandbox, and not in the worker.
-- A cgroup for the tools can limit their memory while the worker continues. The server must create it before it starts the worker.
-- In a container with the default Podman profile, Bubblewrap cannot mount `/proc`. It works without that mount. Decide this before Segno moves to the VPS.
+- A copy of a running VM with two databases and a web server is ready in 2.5 to 5.6 seconds.
+- Firecracker runs in a Bubblewrap jail as a normal user, without network, capabilities or files of the host. `jailer` of Firecracker needs root on the host.
+- The VM has no shared folder. Git moves commits in and out through vsock.
+- The clock of a copy is old after the restore, so Segno must set it.
+- Programs that create secrets must start after the restore, because copies start with the same memory.
+
+A VM needs `/dev/kvm`. The VPS does not have it, so agents with file tools or `bash` cannot run there. The email workflow does not need them.
 
 Two rules follow for work on a repository:
 
 - **Each slot gets its own clone.** The workspaces of one jj repository share a store, so a sandbox with write access to that store could change all of them. A step outside the sandbox fetches the result from the clone.
 - **Files from an agent are not trusted outside the sandbox.** Hooks and configuration in the clone could run commands. Steps outside the sandbox must not run them.
 
-Not tested yet: a complete agent request in the sandbox, and limits for processes and time.
+Not tested yet: a complete agent request in the VM, and whether the limits for memory, processes and time hold.
 
 ### Network
 
