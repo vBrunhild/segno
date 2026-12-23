@@ -140,10 +140,13 @@ Rules for both:
 - Memory, processes and time have limits.
 - If the sandbox cannot start, the request fails. The tools never run without it.
 
-Each sandbox is a Firecracker micro VM, because Bubblewrap alone shares the kernel of the host. A workflow gets the VM as a resource, and an agent with file tools or `bash` cannot start without one. The spike in `spikes/micro-vm/` showed:
+Each sandbox is a Firecracker micro VM, because a sandbox without a VM shares the kernel of the host. A workflow gets the VM as a resource, and an agent with file tools or `bash` cannot start without one.
+
+The root service `segno-vmd` starts each VM under `jailer` of Firecracker, with its own user ID and without a network interface. `jailer` needs root, so this small service is the only part that runs as root. Segno runs as a normal user.
+
+The spike in `spikes/micro-vm/` showed:
 
 - A copy of a running VM with two databases and a web server is ready in 2.5 to 5.6 seconds.
-- Firecracker runs in a Bubblewrap jail as a normal user, without network, capabilities or files of the host. `jailer` of Firecracker needs root on the host.
 - The VM has no shared folder. Git moves commits in and out through vsock.
 - `jj commit` in the VM takes about 0.3 seconds with 10 new files, and 0.6 seconds with 2,000. `spikes/micro-vm/jj-check.ts` killed the VM during commits. With the default ext4 options, 6 of 8 kills damaged the repository. With `nodelalloc`, 0 of 7 did. A new `jj` repository from the last saved commit worked after all 7 damaged cases, and no saved step was lost.
 - jj-vfs and jj-server are not used. jj-vfs lost files after `sync` when its process was killed. jj-server needed 26 to 53 seconds for 2,000 new files, and one token gives access to all repositories.
