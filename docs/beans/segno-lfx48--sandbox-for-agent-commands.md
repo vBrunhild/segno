@@ -14,7 +14,8 @@ Every agent with file tools or `bash` must use a Firecracker micro VM. A draft o
 Decisions:
 
 - Firecracker instead of Bubblewrap alone, because Bubblewrap shares the kernel of the host.
-- Bubblewrap makes the jail around Firecracker, because `jailer` needs root on the host.
+- The root service `segno-vmd` starts each VM under `jailer`. Segno runs as a normal user.
+- Each start is a normal boot. Snapshots can come later, see "Sandbox" in `docs/roadmap.md`.
 - Agents use the normal `bash`. The shell of oh-my-pi runs in the process of the agent and is not a security boundary.
 
 Spikes:
@@ -29,19 +30,17 @@ To build:
 - [ ] The VM is a resource with acquire, release and cleanup after a crash
 - [ ] An agent with file tools or `bash` does not compile or start without a VM
 - [x] Replace the root test shell with a guest program that has narrow tools
-- [ ] Set the clock after each restore
-- [ ] Start programs that create secrets after the restore
 - [ ] Limit memory, processes, disk and time, each with a test
 - [ ] Rules for hosts, IP ranges and ports, off by default
 - [ ] Save each allowed and refused connection as a run event
-- [ ] Try a separate user ID for each VM
+- [x] A separate user ID for each VM
 
 
 Proposal for the life of a VM, not confirmed yet:
 
 - The VM belongs to the worker and stops with it, so a suspended run still has no process.
 - The handle of the resource is the directory with the write disks.
-- The first start uses the snapshot. Each later start boots from the write disks.
+- The first start copies the write disks of the image. Each later start boots from the copies.
 - Segno runs `sync` in the VM before it saves a step that changed files.
 
 
@@ -53,6 +52,8 @@ Decided (this replaces the proposal above):
 - [x] Spike: the VM stops when the worker is killed
 - [ ] The server starts each worker in a systemd scope with limits for memory and processes
 - [ ] Decide what replaces the systemd scope in a container
-- [x] `startVm` in `src/vm/firecracker.ts` starts a jailed VM, restores a snapshot or boots from the disks, and stops the VM with its scope
+- [x] `RunVms` starts a VM through `segno-vmd`, saves its image ID and stops the VM with its scope
+- [ ] Build a full test environment as an image directory for `segno-vmd import`
+- [ ] Test Segno and `segno-vmd` together in a NixOS VM
 - [ ] Wait until the services of the image are ready. After a restart, the guest program answers before the web application does (HTTP 502).
 - [ ] Remove the root test shell from the image when the spike scripts no longer need it

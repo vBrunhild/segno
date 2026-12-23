@@ -146,10 +146,14 @@ The root service `segno-vmd` starts each VM under `jailer` of Firecracker, with 
 
 The spike in `spikes/micro-vm/` showed:
 
-- A copy of a running VM with two databases and a web server is ready in 2.5 to 5.6 seconds.
+- A VM with two databases and a web server boots in about 8 seconds. The copy of its write disks comes on top.
 - The VM has no shared folder. Git moves commits in and out through vsock.
-- `jj commit` in the VM takes about 0.3 seconds with 10 new files, and 0.6 seconds with 2,000. `spikes/micro-vm/jj-check.ts` killed the VM during commits. With the default ext4 options, 6 of 8 kills damaged the repository. With `nodelalloc`, 0 of 7 did. A new `jj` repository from the last saved commit worked after all 7 damaged cases, and no saved step was lost.
+- `jj commit` in the VM takes about 0.3 seconds with 10 new files, and 0.6 seconds with 2,000. A test killed the VM during commits. With the default ext4 options, 6 of 8 kills damaged the repository. With `nodelalloc`, 0 of 7 did. A new `jj` repository from the last saved commit worked after all 7 damaged cases, and no saved step was lost.
 - jj-vfs and jj-server are not used. jj-vfs lost files after `sync` when its process was killed. jj-server needed 26 to 53 seconds for 2,000 new files, and one token gives access to all repositories.
+
+Later, snapshots can make the start faster. A copy of a running VM with the same environment was ready in 2.5 to 5.6 seconds. Three points need a solution first:
+
+- Firecracker does not defend against a crafted snapshot, so `segno-vmd` must create each snapshot itself from an imported image.
 - The clock of a copy is old after the restore, so Segno must set it.
 - Programs that create secrets must start after the restore, because copies start with the same memory.
 
