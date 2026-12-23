@@ -28,7 +28,7 @@ To build:
 
 - [ ] The VM is a resource with acquire, release and cleanup after a crash
 - [ ] An agent with file tools or `bash` does not compile or start without a VM
-- [ ] Replace the root test shell with a guest program that has narrow tools
+- [x] Replace the root test shell with a guest program that has narrow tools
 - [ ] Set the clock after each restore
 - [ ] Start programs that create secrets after the restore
 - [ ] Limit memory, processes, disk and time, each with a test
@@ -53,3 +53,6 @@ Decided (this replaces the proposal above):
 - [x] Spike: the VM stops when the worker is killed
 - [ ] The server starts each worker in a systemd scope with limits for memory and processes
 - [ ] Decide what replaces the systemd scope in a container
+- [x] `startVm` in `src/vm/firecracker.ts` starts a jailed VM, restores a snapshot or boots from the disks, and stops the VM with its scope
+- [ ] Wait until the services of the image are ready. After a restart, the guest program answers before the web application does (HTTP 502).
+- [ ] Remove the root test shell from the image when the spike scripts no longer need it

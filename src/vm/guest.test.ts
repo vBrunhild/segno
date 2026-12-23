@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { Effect, Fiber } from "effect";
+import { Effect, Fiber, Option } from "effect";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -190,3 +190,24 @@ test("waits when the VM accepts connections before the program listens", async (
     starting.close();
   }
 });
+
+test("stops waiting for a VM that never answers", async () => {
+  const silentVsock = join(directory, "silent.sock");
+  const silent = createServer((client) => {
+    client.on("error", () => client.destroy());
+  });
+  silent.listen(silentVsock);
+
+  try {
+    const result = await Effect.runPromise(
+      connectGuest(silentVsock).pipe(
+        Effect.scoped,
+        Effect.timeoutOption("300 millis"),
+      ),
+    );
+
+    expect(Option.isNone(result)).toBe(true);
+  } finally {
+    silent.close();
+  }
+}, 3000);

@@ -50,6 +50,8 @@ const openVsock = (path: string) =>
       return Effect.sync(() => connection.destroy());
     }),
     (connection) => Effect.sync(() => connection.destroy()),
+    // A VM that hangs never answers, so a time limit must be able to stop the wait.
+    { interruptible: true },
   );
 
 const reconnectPolicy = Schedule.spaced("100 millis");

@@ -4,25 +4,9 @@ import { Config, Effect, Fiber, FileSystem, Layer, Path, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { Guest, GuestFileError } from "./guest.ts";
+import { makeOutputTail } from "./output-tail.ts";
 
 const MAX_OUTPUT_BYTES = 256 * 1024;
-
-/** Keeps only the end of the output, because errors are usually there. */
-const makeTail = () => {
-  let bytes = Buffer.alloc(0);
-  let omittedBytes = 0;
-
-  return {
-    add: (chunk: Uint8Array) => {
-      const all = Buffer.concat([bytes, chunk]);
-      const excess = Math.max(0, all.length - MAX_OUTPUT_BYTES);
-
-      bytes = all.subarray(excess);
-      omittedBytes += excess;
-    },
-    result: () => ({ output: bytes.toString("utf8"), omittedBytes }),
-  };
-};
 
 const GuestLive = Guest.toLayer(
   Effect.gen(function* () {
@@ -34,7 +18,7 @@ const GuestLive = Guest.toLayer(
       readonly directory: string;
       readonly timeoutSeconds: number;
     }) {
-      const tail = makeTail();
+      const tail = makeOutputTail(MAX_OUTPUT_BYTES);
 
       const exitCode = yield* Effect.gen(function* () {
         const process = yield* ChildProcess.make(
