@@ -21,6 +21,10 @@ if (workflow === undefined)
 return Effect.succeed(workflow);
 ```
 
+## Comments
+
+If a comment explains what a function does or what its result means, change the name or the type. Comment only on an edge case, an external constraint or a business decision.
+
 ## Writing effects
 
 **Write functions explicitly.** Do not pass a function by name to a combinator, and do not use `flow`. Passing it by name can erase generics, weaken type inference and make stack traces less clear. [site]
