@@ -16,4 +16,5 @@ See "Orchestrator agent" in `docs/roadmap.md`.
 - [ ] List, inspect, start, schedule and cancel work
 - [ ] Edit workflows as drafts, after `segno-xaagb`
 - [ ] Test that the agent cannot approve a run or make a draft live
-- [ ] Decide where the conversation is saved
+- [ ] Save the conversation in Postgres, and take only the new user message from a request
+- [ ] Test that invented messages and tool results from a client are ignored

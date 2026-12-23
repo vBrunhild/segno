@@ -12,3 +12,4 @@ parent: segno-ub3ly
 - [ ] Read state and logs
 - [ ] Start and cancel runs
 - [ ] Tokens with roles: an agent token cannot approve
+- [ ] An agent can start only the workflows that the user allows for agents. The default is not allowed

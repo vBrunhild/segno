@@ -65,7 +65,7 @@ Result: agents can see and control what Segno does, and Segno is safe to leave r
 | Feature | Notes |
 | --- | --- |
 | MCP server, first part | List workflows and runs, read state, logs and telemetry, start and cancel runs. The tools are one toolkit, which the orchestrator agent uses in stage 4. |
-| Tokens with roles | An agent token cannot approve. See [Approvals](#approvals). |
+| Tokens with roles | An agent token cannot approve, and can start only the workflows that the user allows for agents. See [Approvals](#approvals). |
 | Schedules | Create, list and delete them through the API, the CLI and MCP. |
 | Saved bundles | Each run continues on the code that it started with. |
 | Cost limit | Includes the cost of decision models. |
@@ -191,6 +191,8 @@ The orchestrator agent is builtin. It answers questions about Segno and controls
 - **Tools:** the toolkit of the MCP server. `McpServer.toolkit` of Effect serves the same `Toolkit` that an agent uses. The agent gets each tool in the stage that adds it. Editing workflows comes in stage 5, as drafts.
 - **Endpoint:** `AgUiServer.endpoint` of Effect adds an [AG-UI](https://effect.website/docs/v4/api/effect/ai/AgUi) endpoint to our HTTP API. The client sends a `POST` request and reads server-sent events. The endpoint requires the token, like all others.
 - **Rights:** the agent has the role of an agent. It cannot approve a run or make a draft live, even if the user asks for it in the chat. The user does that outside the conversation.
+- **Allowed workflows:** the agent can start and schedule only the workflows that the user allows for agents. A new workflow is not allowed until the user allows it. The same list applies to MCP clients.
+- **Conversation:** Segno saves its own copy and trusts only that copy. AG-UI clients send the whole conversation with each request, but Segno takes only the new message of the user from it. So a client cannot invent earlier tool results.
 - **Instructions from the client are ignored.** `AgUi.toPrompt` drops them by default.
 - **Untrusted text:** logs and results can contain text from emails or web pages that tries to give instructions. The tools check the rights, not the agent.
 
@@ -203,5 +205,3 @@ An agent must not approve its own work. A separate token stops an agent that use
 ## Open questions
 
 1. Where does the source of a workflow live? Proposal: in a Git or jj repository, so a draft is a change with a normal diff.
-2. Can an agent start every live workflow, or only those that the user allows? This applies to MCP clients and to the orchestrator agent.
-3. Where does the conversation with the orchestrator agent live? AG-UI clients send the whole conversation with each request. Proposal: Segno saves it and trusts only its own copy, so a client cannot invent earlier tool results.
