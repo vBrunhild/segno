@@ -290,7 +290,12 @@ A new worker replays the saved steps and continues at the first step without a r
 | During a tool that is safe to repeat | It runs the tool again. |
 | During another tool, such as `bash` | It does not run the tool again. The agent gets the message that the tool was interrupted and may have run. |
 
-An approval in another branch of the workflow does not stop a request or a tool of an agent. The workflow continues with the approval after that step ends. A step that the workflow defines itself does not have this protection yet, so an approval can run it twice.
+An approval in another branch of the workflow does not stop a request or a tool of an agent. The workflow continues with the approval after that step ends. For the same reason, a cancel or an `Effect.timeout` around `ask` waits for the running step. With `bash`, that can take 30 minutes.
+
+Two cases do not work yet:
+
+- A step that the workflow defines itself does not have this protection, so an approval can run it twice.
+- If the workflow starts `ask` with `Effect.forkChild` and an approval arrives during `bash`, the run fails. Use `Effect.all`.
 
 ### `bash`
 

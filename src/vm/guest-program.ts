@@ -52,16 +52,16 @@ const GuestLive = Guest.toLayer(
           Effect.onInterrupt(() =>
             Effect.ignore(process.kill({ killSignal: "SIGKILL" })),
           ),
+          Effect.timeoutOrElse({
+            duration: options.timeoutSeconds * 1000,
+            orElse: () => Effect.succeed(null),
+          }),
         );
         yield* Fiber.await(reading).pipe(Effect.timeoutOption("200 millis"));
 
         return status;
       }).pipe(
         Effect.scoped,
-        Effect.timeoutOrElse({
-          duration: options.timeoutSeconds * 1000,
-          orElse: () => Effect.succeed(null),
-        }),
         Effect.mapError(
           (error) => new GuestCommandError({ reason: error.message }),
         ),

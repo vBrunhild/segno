@@ -176,6 +176,12 @@ test("does not wait for a program in the background", async () => {
   });
 });
 
+test("the wait for the output does not count for the time limit", async () => {
+  const result = await run("sleep 3 & sleep 0.85", 1);
+
+  expect(result.exitCode).toBe(0);
+});
+
 test("a command that a signal ends keeps its output", async () => {
   expect(await run("echo before; kill -KILL $$")).toEqual({
     exitCode: 137,
