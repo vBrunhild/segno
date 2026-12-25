@@ -39,6 +39,7 @@ Vite+ formats, lints and type checks. Its settings are in `vite.config.ts`.
 
 - `bun run check` checks the project. A warning fails it.
 - `bun run fix` formats the code and applies safe lint fixes.
+- `nix build .#checks.x86_64-linux.vm` tests Segno with the real `segno-vmd` in a NixOS VM. Run it after a change in `src/vm/` or `src/process-worker.ts`. After a change in `segno-vmd`, run `nix flake update segno-vmd` first.
 
 `bun install` runs `effect-tsgo patch`, which adds the Effect rules to the linter. If the Effect rules are missing, run `bun install` again.
 

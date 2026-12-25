@@ -3,9 +3,17 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    segno-vmd = {
+      url = "git+file:///home/brunhild/repositories/segno-vmd?ref=HEAD";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = {nixpkgs, ...}: let
+  outputs = {
+    nixpkgs,
+    segno-vmd,
+    ...
+  }: let
     forAllSystems = nixpkgs.lib.genAttrs [
       "aarch64-linux"
       "x86_64-linux"
@@ -25,5 +33,10 @@
         };
       }
     );
+
+    checks.x86_64-linux.vm = import ./nix/test {
+      inherit segno-vmd;
+      pkgs = nixpkgs.legacyPackages.x86_64-linux;
+    };
   };
 }
