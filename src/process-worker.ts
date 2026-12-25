@@ -84,10 +84,11 @@ const saveOutcome = Effect.fn("saveOutcome")(function* (
   const result =
     outcome.status === "succeeded" ? JSON.stringify(outcome.result) : null;
   const failure = "failure" in outcome ? outcome.failure : null;
+  const endedAt = outcome.status === "suspended" ? sql`NULL` : sql`now()`;
 
   yield* sql`
     UPDATE runs
-    SET status = ${outcome.status}, result = ${result}::text::json, failure = ${failure}
+    SET status = ${outcome.status}, result = ${result}::text::json, failure = ${failure}, ended_at = ${endedAt}
     WHERE id = ${runId}
   `;
 });

@@ -55,7 +55,8 @@ with subtest("a run keeps its files when its worker or its VM stops"):
     # The port opens before the API is ready. Until then, the answer is 503.
     machine.wait_until_succeeds(f"curl --silent --fail -H '{AUTHORIZATION}' {API}/", timeout=60)
 
-    run = ended_run(submit("SurviveStops", {"log": "/home/segno/log"}))
+    run_id = submit("SurviveStops", {"log": "/home/segno/log"})
+    run = ended_run(run_id)
 
     assert run["status"] == "succeeded", run
     assert run["result"] == {"afterWorkerStop": "saved\n", "afterVmStop": "saved\n"}, run
@@ -63,3 +64,9 @@ with subtest("a run keeps its files when its worker or its VM stops"):
 
 with subtest("an ended run leaves no VM"):
     machine.wait_until_fails("pgrep -x firecracker", timeout=30)
+
+with subtest("the server deletes the disks of a run that succeeded"):
+    disks = "/var/lib/segno-vmd/vms"
+    machine.wait_until_fails(f"test -e {disks}/{run_id}-main", timeout=120)
+    # The disks of the first subtest belong to no run. They show that the path is right.
+    machine.succeed(f"test -e {disks}/contract")

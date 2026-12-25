@@ -65,12 +65,27 @@ const addVirtualMachines = Effect.gen(function* () {
   `;
 });
 
+const addEndOfRuns = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const hasEnded = sql.literal(
+    "status IN ('succeeded', 'failed', 'cancelled')",
+  );
+
+  yield* sql`ALTER TABLE runs ADD COLUMN ended_at timestamptz`;
+  yield* sql`UPDATE runs SET ended_at = now() WHERE ${hasEnded}`;
+  yield* sql`
+    ALTER TABLE runs
+      ADD CONSTRAINT ended_at_matches_status CHECK ((${hasEnded}) = (ended_at IS NOT NULL))
+  `;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
       "0001_create_runs": createRuns,
       "0002_add_workers": addWorkers,
       "0003_add_virtual_machines": addVirtualMachines,
+      "0004_add_end_of_runs": addEndOfRuns,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

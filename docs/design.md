@@ -273,6 +273,7 @@ The root service `segno-vmd` starts the VM from an image that root imported. A w
 The write disks of the VM are the resource. The VM itself lives only as long as the connection of the worker to `segno-vmd`:
 
 - If the worker stops for any reason, the kernel closes the connection and `segno-vmd` stops the VM. The disks stay until the release.
+- The server deletes the disks itself, because it needs only the run ID and the name of the VM. It does this after a run succeeds, and 7 days after a run fails or is cancelled. It tries a failed delete again each minute.
 - The first start copies the write disks of the image. Each later start boots from these copies. There are no snapshots yet. See [Sandbox](roadmap.md#sandbox).
 - Segno runs `sync` in the VM before it saves a step that used the VM.
 - After each later start, Segno calls `onRestart` of the workflow before the next step uses the VM. This code can reset a database or start a program again. It must be safe to run twice.

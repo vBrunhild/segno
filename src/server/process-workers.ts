@@ -105,7 +105,7 @@ export const processWorkersLayer = (options: {
         if (crashes >= MAX_CRASHES) {
           yield* sql`
             UPDATE runs
-            SET status = 'failed', failure = ${`The worker crashed ${crashes} times without saving a step`}
+            SET status = 'failed', failure = ${`The worker crashed ${crashes} times without saving a step`}, ended_at = now()
             WHERE id = ${runId}
           `;
           return;

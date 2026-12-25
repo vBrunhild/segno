@@ -65,7 +65,11 @@ const submission = (changes: Partial<Submission> = {}): Submission => ({
 const setStatus = (id: RunId, status: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* sql`UPDATE runs SET status = ${status} WHERE id = ${id}`;
+    const endedAt = ["succeeded", "failed", "cancelled"].includes(status)
+      ? new Date()
+      : null;
+
+    yield* sql`UPDATE runs SET status = ${status}, ended_at = ${endedAt} WHERE id = ${id}`;
   });
 
 test("a submitted task becomes a queued run", () =>

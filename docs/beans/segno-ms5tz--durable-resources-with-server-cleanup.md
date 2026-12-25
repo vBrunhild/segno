@@ -14,6 +14,8 @@ blocked_by:
 
 Build `Resource` with checkouts as the only resource in the first version. See "Resources" in `docs/design.md`.
 
+- [x] Delete the disks of VMs without the `Resource` API, in `src/server/vm-cleanup.ts`
+- [ ] A setting for the retention, now fixed at 7 days
 - [ ] Save a record before `acquire` runs, so that a crash cannot hide a resource
 - [ ] Give `acquire` a stable key, so that a second call finds the existing resource
 - [ ] Release at the end of the block or the run, or at the end of the retention

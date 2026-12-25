@@ -11,6 +11,9 @@ export class ImageNotConfigured extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ImageNotConfigured", { image: Schema.String }) {}
 
+export const vmIdOf = (runId: RunId, name: string) =>
+  VmId.make(`${runId}-${name}`);
+
 type Started = ReturnType<typeof startVm>;
 
 const decodeImage = Schema.decodeUnknownEffect(
@@ -72,7 +75,7 @@ export class RunVms extends Context.Service<
 
         return RunVms.of({
           start: Effect.fn("RunVms.start")(function* (options) {
-            const vm = VmId.make(`${runId}-${options.name}`);
+            const vm = vmIdOf(runId, options.name);
             const image = yield* imageOfVm(options.name, options.image);
 
             return yield* startVm({ socket, image, vm }).pipe(

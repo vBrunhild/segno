@@ -10,6 +10,7 @@ import { Runs } from "./runs.ts";
 import { Settings } from "./settings.ts";
 import { TablesLayer } from "./tables.ts";
 import { processWorkersLayer } from "./process-workers.ts";
+import { vmCleanupLayer } from "./vm-cleanup.ts";
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest();
 
@@ -62,6 +63,7 @@ export const serverLayer = (
         databaseUrl,
         vms,
       }).pipe(
+        Layer.merge(vmCleanupLayer(vms.socket)),
         Layer.provideMerge(apiLayer(registry, token)),
         Layer.provide(BunServices.layer),
         Layer.provide(PgClient.layer({ url: databaseUrl })),
