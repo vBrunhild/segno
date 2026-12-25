@@ -97,19 +97,13 @@ const FixIssue = Workflow.make("FixIssue", {
 
 const FixIssueLive = implementWorkflow(FixIssue, Effect.fn(function* (input) {
   const checkout = yield* Resource.acquire(Checkout, { repo: input.repo });
-  const fix = yield* Fixer.ask({
-    name: "fix",
-    prompt: fixBrief(input),
-    directory: checkout.path,
-    access: "full",
-  });
+  const fixer = yield* Fixer.start({ checkout });
+  const fix = yield* fixer.ask({ name: "fix", prompt: fixBrief(input) });
   yield* runChecks(checkout);
-  yield* Reviewer.ask({
-    name: "review",
-    prompt: reviewBrief(fix),
-    directory: checkout.path,
-    access: "read",
-  });
+
+  const copy = yield* Resource.acquire(Checkout, { repo: input.repo, commit: fix.commit });
+  const reviewer = yield* Reviewer.start({ checkout: copy });
+  yield* reviewer.ask({ name: "review", prompt: reviewBrief(fix) });
   yield* waitForApproval("open-pull-request");
   return yield* openPullRequest(checkout);
 }));
@@ -186,37 +180,113 @@ Runs can use the same repository, because each run has its own checkout. Their c
 An agent is a definition with typed output. Its tools are Effect tools, so the services that they need become requirements of the workflow.
 
 ```ts
-const Reviewer = Agent.make("reviewer", {
-  instructions: reviewInstructions,
+const Fixer = Agent.make("fixer", {
+  instructions: fixInstructions,
   tools: [ReadIssue],
-  skills: [codeReview],
-  output: Review,
-  maxTurns: 40,
+  output: Fix,
+  maxTurns: 80,
 });
+
+const fixer = yield* Fixer.start({ checkout });
+const fix = yield* fixer.ask({ name: "fix", prompt: fixBrief(input) });
+const rework = yield* fixer.ask({ name: "rework", prompt: reworkBrief(findings) });
 ```
 
-`Reviewer.ask` sends a prompt and returns the typed output. Its error type covers a failed model request, too many turns and an invalid answer. The model of each agent is a setting.
+- `start` begins an empty conversation. It sends nothing to the model.
+- `ask` adds a prompt to the conversation and returns the typed output. The next `ask` continues the same conversation.
+- A conversation answers one `ask` at a time. A second `ask` waits for the first one.
+- The model of each agent is a setting.
 
-Segno runs the agent loop itself with `effect/ai`. Each model reply and each tool result is a step.
+Segno runs the agent loop itself with `effect/ai`. The loop runs in the worker.
 
-### Directory and access
+### The loop
 
-Each `ask` can name a directory. Without one, the agent gets no file tools and no `bash`.
+One turn is one request to the model and the tool calls of its reply:
 
-| Access | Tools |
+1. Segno checks the cost limit and the turn limit.
+2. It sends the conversation to the model and saves the reply as a step.
+3. It runs the tool calls of the reply and saves each result as a step.
+4. It adds the reply and the results to the conversation, and starts the next turn.
+
+The loop ends only when the agent calls the tool `answer`. Segno adds this tool to each agent, and its input schema is the output schema of the agent. This works in the same way with each model provider.
+
+| Reply of the model | What Segno does |
 | --- | --- |
-| `read` | `read`, `list`, `search` |
-| `full` | The same tools, and `write`, `edit`, `bash` |
+| A valid `answer` and no other call | `ask` returns the answer. |
+| An `answer` that does not match the schema | The agent gets the schema error as the tool result. |
+| An `answer` together with other calls | Segno runs the other calls and refuses the answer, because the agent has not seen their results. |
+| Text without a tool call | Segno tells the agent to continue, or to call `answer`. |
+| A reply that the token limit cuts off | Segno runs none of its calls, because the last one can be incomplete. It tells the agent to send a shorter reply. |
 
-The directory can be a checkout, a scratch directory or an existing directory from the task input. Segno never deletes an existing directory, and an agent gets only `read` access to it.
+Each of these replies uses one turn, so the turn limit also ends a loop that makes no progress. The turn limit applies to each `ask`.
 
-The first version supports only checkouts.
+If all calls of a reply are marked `Tool.Readonly`, they run in parallel. Otherwise all calls run one after another. The results are always in the order of the calls.
+
+### Failures of an agent
+
+`ask` fails with one of these errors, and the workflow decides what to do:
+
+| Error | Cause |
+| --- | --- |
+| `ModelFailed` | The request failed, and a retry did not help or cannot help. |
+| `ReplyRefused` | The provider blocked the reply with a content filter. |
+| `ReplyCutOff` | The token limit cut off two replies in sequence. |
+| `TooManyTurns` | The agent reached its turn limit without a valid answer. |
+
+Segno sends a request at most 5 times, with a longer wait before each retry. It retries only errors that can go away, such as a rate limit or a network error. A wrong key or an invalid request fails at once.
+
+The conversation stays after an error. The workflow can continue it with another `ask`.
+
+### What a step saves
+
+| Step | Saved data |
+| --- | --- |
+| Start of a request or a tool call | The ID of the worker that started it |
+| Model reply | The complete reply, the reason why it ended, the model, the tokens, the cost and the prices |
+| Tool result | The result that the agent gets, and if it is an error |
+
+Segno does not save the conversation itself. After a restart, the workflow runs again from the start, and the saved steps build the same conversation. The instructions and the tools cannot change, because they are in the bundle.
+
+### After a crash
+
+A new worker replays the saved steps and continues at the first step without a result:
+
+| The worker stopped | What the new worker does |
+| --- | --- |
+| Between two steps | It starts the next step. |
+| During a request to the model | It sends the request again. The cost of the run is incomplete, because the first request can also cost money. |
+| During a tool that is safe to repeat | It runs the tool again. |
+| During another tool, such as `bash` | It does not run the tool again. The agent gets the message that the tool was interrupted and may have run. |
+
+### `bash`
+
+An agent with a checkout gets the tool `bash`. An agent without a checkout has only the tools of its definition. The first version has no file tools, so the agent reads and changes files with commands.
+
+- The command always runs in the VM of the checkout, see [Virtual machines](#virtual-machines).
+- Each command starts in the directory of the checkout. A `cd` or a variable does not stay for the next command.
+- The time limit is 2 minutes. The agent can ask for at most 30 minutes, for example for a test suite. At the limit, the command and its child processes stop, and the agent gets the output so far.
+- The agent gets the exit code and the last 30,000 characters of the output. If the start is missing, the result says how much. The agent can write a long output to a file and search in it.
+- Segno runs `sync` in the VM before it saves the result.
+- An exit code other than 0 is a normal result, not an error of the workflow.
+- There is no tool for background commands. A command can start a program in the background, but the program ends with the VM. The first `bash` result after a restart of the VM says that background programs are gone.
+
+### Access
+
+Each agent with `bash` can change all files in its VM. There is no read-only mode, because a check of the command cannot enforce one, and tests also write files.
+
+A reviewer therefore gets its own checkout of the commit, in its own VM. Its changes cannot reach the work of the other agent, and the workflow throws them away.
 
 ### Tools
 
-- A tool error goes back to the model as a readable result. It does not fail the workflow.
-- Each tool states if it is safe to repeat, with `Tool.Readonly` or `Tool.Idempotent`. If a worker dies during another tool, Segno does not run the tool again. The agent gets a message that the tool may have run.
+- A tool error goes back to the model as a readable result. It does not fail the workflow. This includes a call to an unknown tool and input that does not match the schema.
+- Each tool states if it is safe to repeat, with `Tool.Readonly` or `Tool.Idempotent`.
 - Use `Schema.Finite` for numbers. `Schema.Number` also offers strings such as `"NaN"` to the model.
+
+### Not in the first version of the loop
+
+- Skills, and a shorter context for long conversations. If the conversation is too long for the model, `ask` fails with `ModelFailed`.
+- Messages from a person while the agent works.
+- A fallback model, and a change of the provider during a conversation. A saved reply can contain data that only its provider accepts.
 
 ## Resources
 
@@ -262,7 +332,7 @@ A workflow can set the retention when it creates a resource. By default, Segno d
 
 ### Virtual machines
 
-An agent with file tools or `bash` works in a Firecracker micro VM. The loop of the agent runs in the worker, and only its tools run in the VM. The worker is a normal process, because it holds the model keys and the address of the database.
+An agent with `bash` works in a Firecracker micro VM. The loop of the agent runs in the worker, and only `bash` runs in the VM. The worker is a normal process, because it holds the model keys and the address of the database.
 
 The root service `segno-vmd` starts the VM from an image that root imported. A workflow uses a readable image name. The setting `SEGNO_VM_IMAGES` maps this name to an image ID, which is a hash of the content, for example `{"web-app":"sha256:…"}`. A run saves the ID before it tries to start a VM for the first time, and each later try uses the saved ID, also if the first one failed. A change of the setting affects only VMs without a saved ID.
 
@@ -273,7 +343,7 @@ The write disks of the VM are the resource. The VM itself lives only as long as 
 - The first start copies the write disks of the image. Each later start boots from these copies. There are no snapshots yet. See [Sandbox](roadmap.md#sandbox).
 - Segno runs `sync` in the VM before it saves a step that used the VM.
 - After each later start, Segno calls `onRestart` of the workflow before the next step uses the VM. This code can reset a database or start a program again. It must be safe to run twice.
-- If only the VM stops, the worker starts it again in the same way. The agent learns that its command was interrupted.
+- If only the VM stops, the worker exits too. The server starts a new worker, so there is only one way to recover. The agent learns that its command was interrupted.
 
 If an agent fails, for example at its turn limit, the VM keeps running and the workflow decides what to do.
 
@@ -383,7 +453,7 @@ Segno does not use Redis, because Postgres covers the queue and the notification
 - A live workflow is trusted code, because the user approved it. A draft is not trusted and runs only in a sandbox.
 - Agent answers are not trusted. Segno validates each answer against its schema. If an agent reads text from other people, such as an email, code decides who gets the result.
 - Repository content can contain instructions that attack an agent. Each agent gets only the tools that its role needs.
-- A directory is not a security boundary. The file tools and `bash` of an agent therefore always run in a sandbox, see [the roadmap](roadmap.md#sandbox). The file tools also reject paths outside the directory, also through symbolic links.
+- A directory is not a security boundary. The `bash` tool of an agent therefore always runs in a sandbox, see [the roadmap](roadmap.md#sandbox).
 
 A source with input from other people, such as GitHub issues, needs an authorization rule before Segno supports it. An email can start only the workflow that the settings name for it.
 
@@ -393,7 +463,7 @@ A source with input from other people, such as GitHub issues, needs an authoriza
 | --- | --- |
 | The workflow, cluster and AI modules of Effect are unstable | Pin exact versions. Keep each integration in one folder. Run the worker tests before an upgrade. |
 | An Effect upgrade changes the run tables while old runs are unfinished | Give each layout its own table prefix. Not tested yet. |
-| Segno must write its own agent loop, file tools and compaction | Start with a small set of tools and short conversations. |
+| Segno must write its own agent loop and compaction | Start with a small set of tools and short conversations. |
 | A package does not work inside a bundle | Effect works, see [Spikes](#spikes). Packages with native or WebAssembly files are not tested. |
 | The price list is wrong or not available | Save the prices with each reply. The settings can set a price. |
 | A new server does not work with an old bundle | Keep the shared tables small and compatible. Stop the run with a clear reason. |

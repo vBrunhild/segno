@@ -9,7 +9,7 @@ updated_at: 2026-12-23T01:53:05Z
 parent: segno-3kyrb
 ---
 
-Every agent with file tools or `bash` must use a Firecracker micro VM. A draft of a workflow runs completely in one. See "Sandbox" in `docs/roadmap.md`.
+Every agent with `bash` must use a Firecracker micro VM. A draft of a workflow runs completely in one. See "Sandbox" in `docs/roadmap.md`.
 
 Decisions:
 
@@ -28,7 +28,7 @@ Spikes:
 To build:
 
 - [ ] The VM is a resource with acquire, release and cleanup after a crash
-- [ ] An agent with file tools or `bash` does not compile or start without a VM
+- [ ] An agent with `bash` does not compile or start without a VM
 - [x] Replace the root test shell with a guest program that has narrow tools
 - [ ] Limit memory, processes, disk and time, each with a test
 - [ ] Rules for hosts, IP ranges and ports, off by default

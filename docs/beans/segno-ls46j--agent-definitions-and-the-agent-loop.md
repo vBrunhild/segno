@@ -1,35 +1,42 @@
 ---
 # segno-ls46j
-title: Agent definitions and the agent loop
+title: Agent definitions, the agent loop and bash
 status: todo
 type: task
 priority: normal
 created_at: 2026-12-22T21:04:24Z
-updated_at: 2026-12-25T02:30:19Z
+updated_at: 2026-12-25T03:18:04Z
 parent: segno-3kyrb
 ---
 
-Build `Agent.make` and `ask` on `effect/ai`. See "Agents" in `docs/design.md`. Start from `spikes/effect-stack/agent.ts` in the history, see "Spikes" in `docs/design.md`.
+Build `Agent.make`, `start` and `ask` on `effect/ai`, and the tool `bash`. The section "Agents" in `docs/design.md` has the requirements, and the owner approved it. Also read "Virtual machines" and "Guarantees" there, and `docs/coding.md`.
 
-- [ ] Typed output, and a second try when the answer does not match the schema
-- [ ] Skills
-- [ ] Test with a real provider
+An earlier version of the loop is in the history: `jj file show -r 950bfa9d spikes/effect-stack/agent.ts`. It lacks most of the rules below.
 
-## Modules to use
+## Requirements
 
-- `Glob` and `IgnoreFile` for file search that respects `.gitignore`.
-- `TextDiff` for diffs in approvals.
-- `ExecutionPlan` for a fallback model. Not in the first version.
-
-## Requirements from the study of other loops
-
-- [ ] A reply that the token limit cuts off is its own case, not the final answer
+- [ ] An agent definition has instructions, tools, a typed output and a turn limit
+- [ ] A conversation continues with each `ask`, and answers one `ask` at a time
+- [ ] The loop ends only with a valid `answer`, and follows the table of replies in "The loop"
 - [ ] Read-only tools of one reply run in parallel. The results stay in the order of the calls
-- [ ] After a restart of the VM, tell the agent that its background processes are gone
-- [ ] No tool for background commands in the first version
-- [ ] Context shortening and the turn limit are plain functions, so an experiment can replace them. No plugin system
+- [ ] `ask` fails with the typed errors in "Failures of an agent", and retries a request as described there
+- [ ] Each step saves the data in "What a step saves". Cost and prices are not part of this task
+- [ ] A new worker continues as described in "After a crash". A test kills the worker at each of these points
+- [ ] `bash` follows the section "`bash`", with the real guest program in a test
+- [ ] If the VM stops while the worker lives, the worker exits, and the run continues in a new worker
+- [ ] A setting names the model of each agent
+- [ ] A fake model makes agents testable without a network
+- [ ] One request to a real provider works. The owner starts this test, because it costs money
 
-Sources:
+## Limits of this task
+
+- `Resource` and checkouts do not exist yet (`segno-ms5tz`). `start` therefore takes the VM that `RunVms` started, and a directory in it, in place of `checkout`.
+- Cost, prices and the cost limit are `segno-9m5tt`. A reply saves its model and tokens.
+- The check for two steps with the same name is `segno-7mrk5`.
+- No commits with `jj`, no run events, no skills, no compaction, no file tools and no tool for background commands.
+- The turn limit is a plain function or value, so an experiment can replace it. No plugin system.
+
+## Sources
 
 - [DeepSeek harness](https://github.com/deepseek-ai/deepseek-harness): cut-off replies and parallel tools, read in `packages/core/agent-loop/src/agent.ts`.
 - [Measuring Session State Recovery](https://arxiv.org/html/2612.00477v1): saved messages with tool results recovered each run without loss, when the crash was between two steps.

@@ -40,7 +40,7 @@ Keep only `bash` if it is not worse in success and costs less.
 ## Notes
 
 - The first version has only `bash`. This experiment decides if we build the file tools at all.
-- `bash` cannot be limited to `read` access by a tool check. The sandbox must enforce it.
+- There is no read-only access. A reviewer gets its own copy of the commit in its own VM.
 
 ## Result
 

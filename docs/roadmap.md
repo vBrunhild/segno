@@ -14,7 +14,7 @@ Build a feature only in its stage. Prepare for a later stage only if the change 
 - **An agent can run a draft of a workflow, but only the user can make it live.**
 - **Each external service has an interface, a real implementation and a fake.** Unit tests and drafts use the fake. See "Services" in [the coding guidelines](coding.md).
 - **Segno can run on a server.** The CLI and MCP clients can connect from other machines.
-- **An agent with file tools or `bash` always runs them in a sandbox.** There is no setting to turn it off. See [Sandbox](#sandbox).
+- **An agent with `bash` always runs it in a sandbox.** There is no setting to turn it off. See [Sandbox](#sandbox).
 
 ## Stage 1: run agents on a repository
 
@@ -110,18 +110,18 @@ These changes are cheap before the CLI and expensive after it.
 
 The sandbox has two uses:
 
-- **Agent tools:** the file tools and `bash` run in the sandbox. The agent loop stays in the worker, so the model keys and the database address stay outside.
+- **Agent tools:** `bash` runs in the sandbox. The agent loop stays in the worker, so the model keys and the database address stay outside.
 - **Drafts:** the whole worker runs in the sandbox, because the code of the workflow is not trusted yet.
 
 Rules for both:
 
-- Only the directory of the request is visible, and the programs that the tools need. With `read` access, the directory is read-only.
+- Only the directory of the request is visible, and the programs that the tools need. A reviewer gets its own copy of the commit in its own sandbox, so it cannot change the work of another agent.
 - The sandbox gets no secrets, no home directory and no access to the Segno API or its database. A draft gets a temporary Postgres server of its own.
 - The network is off by default. A workflow can allow hosts, IP addresses and ports for each agent. See [Network](#network).
 - Memory, processes and time have limits.
 - If the sandbox cannot start, the request fails. The tools never run without it.
 
-Each sandbox is a Firecracker micro VM, because a sandbox without a VM shares the kernel of the host. A workflow gets the VM as a resource, and an agent with file tools or `bash` cannot start without one.
+Each sandbox is a Firecracker micro VM, because a sandbox without a VM shares the kernel of the host. A workflow gets the VM as a resource, and an agent with `bash` cannot start without one.
 
 The root service `segno-vmd` starts each VM under `jailer` of Firecracker, with its own user ID and without a network interface. `jailer` needs root, so this small service is the only part that runs as root. Segno runs as a normal user.
 
@@ -138,7 +138,7 @@ Later, snapshots can make the start faster. A copy of the same VM, already runni
 - The clock of a copy is old after the restore, so Segno must set it.
 - Programs that create secrets must start after the restore, because copies start with the same memory.
 
-A VM needs `/dev/kvm`. Many virtual servers do not have it, so agents with file tools or `bash` cannot run there. Other workflows can.
+A VM needs `/dev/kvm`. Many virtual servers do not have it, so agents with `bash` cannot run there. Other workflows can.
 
 Two rules follow for work on a repository:
 
