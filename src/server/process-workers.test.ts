@@ -24,6 +24,7 @@ import {
   readLog,
   ShowModel,
   type TestInput,
+  UseAgent,
   UseVm,
 } from "../testing/workflows.ts";
 import { apiLayer } from "./server.ts";
@@ -49,6 +50,7 @@ const registry = makeRegistry({
     registerWorkflow(Progress, "Crashes between saved steps"),
     registerWorkflow(Fail, "Fails"),
     registerWorkflow(UseVm, "Uses a VM"),
+    registerWorkflow(UseAgent, "Asks an agent"),
     registerWorkflow(ShowModel, "Asks for a model"),
   ],
   rules: {},
@@ -101,7 +103,7 @@ async function withProcessWorkers<A, E>(
 
 const submit = Effect.fn("submit")(function* (
   workflow: string,
-  kill?: TestInput["kill"],
+  options: Pick<TestInput, "kill" | "crash"> = {},
 ) {
   const client = yield* connect(TOKEN);
   const log = join(logs, crypto.randomUUID());
@@ -110,7 +112,7 @@ const submit = Effect.fn("submit")(function* (
     payload: {
       requestId: RequestId.make(crypto.randomUUID()),
       target: { by: "workflow", name: workflow },
-      input: kill === undefined ? { log } : { log, kill },
+      input: { log, ...options },
       again: false,
     },
   });
@@ -231,8 +233,10 @@ test(
   () =>
     withProcessWorkers(
       Effect.gen(function* () {
-        const complete = Effect.fn(function* (kill?: TestInput["kill"]) {
-          const { id, log } = yield* submit("Approve", kill);
+        const complete = Effect.fn(function* (
+          options?: Pick<TestInput, "kill">,
+        ) {
+          const { id, log } = yield* submit("Approve", options);
           yield* waitFor(id, "suspended");
           yield* approve(id);
           const run = yield* waitFor(id, ...ended);
@@ -249,9 +253,13 @@ test(
         );
         expect(kills.length).toBeGreaterThan(20);
 
-        const results = yield* Effect.forEach(kills, (kill) => complete(kill), {
-          concurrency: 8,
-        });
+        const results = yield* Effect.forEach(
+          kills,
+          (kill) => complete({ kill }),
+          {
+            concurrency: 8,
+          },
+        );
 
         for (const { run, lines } of results) {
           expect(run).toMatchObject({
@@ -498,3 +506,134 @@ test("a worker does not read the .env file of the server", async () => {
     await rm(directory, { recursive: true });
   }
 }, 20_000);
+
+const INTERRUPTED = {
+  isFailure: true,
+  result:
+    "This tool was interrupted and may have run. Check its effect before you call it again.",
+};
+const SENT = { isFailure: false, result: "sent" };
+
+const useAgent = Effect.fn("useAgent")(function* (
+  options?: Pick<TestInput, "kill" | "crash">,
+) {
+  const { id, log } = yield* submit("UseAgent", options);
+  const run = yield* waitFor(id, ...ended);
+
+  return { run, lines: readLog(log) };
+});
+
+test.each([
+  { crash: "request", result: SENT, requests: 3, reads: 1, puts: 1 },
+  { crash: "read", result: SENT, requests: 2, reads: 2, puts: 1 },
+  { crash: "send", result: INTERRUPTED, requests: 2, reads: 1, puts: 1 },
+  { crash: "put", result: SENT, requests: 2, reads: 1, puts: 2 },
+] as const)(
+  "an agent continues after a stop during: $crash",
+  ({ crash, result, requests, reads, puts }) =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { run, lines } = yield* useAgent({ crash });
+
+        expect(run).toMatchObject({ status: "succeeded", result });
+        expect(count(lines, "worker")).toBe(2);
+        expect(count(lines, "ran read")).toBe(reads);
+        expect(count(lines, "ran send")).toBe(1);
+        expect(count(lines, "ran put")).toBe(puts);
+
+        const sent = lines.filter((line) => line.startsWith("request "));
+        expect(sent).toHaveLength(requests);
+        expect(new Set(sent.map((line) => line.split(" ")[2])).size).toBe(1);
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "an agent survives a stop before and after each write",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { lines } = yield* useAgent();
+        const kills = Array.from(
+          { length: count(lines, "write 1") },
+          (_, i) => [
+            { worker: 1, write: i + 1, when: "before" as const },
+            { worker: 1, write: i + 1, when: "after" as const },
+          ],
+        ).flat();
+        expect(kills.length).toBeGreaterThan(20);
+
+        const results = yield* Effect.forEach(
+          kills,
+          (kill) => useAgent({ kill }),
+          { concurrency: 8 },
+        );
+
+        const step = "agent/sender/work";
+        for (const { run, lines } of results) {
+          expect(run.status).toBe("succeeded");
+
+          // A stop between the start of the step and the tool also gives `INTERRUPTED`.
+          const sends = count(lines, "ran send");
+          expect(sends).toBeLessThanOrEqual(1);
+          expect([SENT, INTERRUPTED]).toContainEqual(run.result as typeof SENT);
+          if (sends === 0) expect(run.result).toEqual(INTERRUPTED);
+
+          for (const [saved, ran] of [
+            [`${step}/1/request`, "request 1"],
+            [`${step}/1/tool/0`, "ran read"],
+            [`${step}/1/tool/1`, "ran send"],
+            [`${step}/1/tool/2`, "ran put"],
+            [`${step}/2/request`, "request 2"],
+          ] as const) {
+            const at = lines.indexOf(`saved ${saved}`);
+            if (at === -1) continue;
+
+            const later = lines
+              .slice(at)
+              .filter((line) => line.startsWith(ran));
+            expect(later).toEqual([]);
+          }
+        }
+
+        // Without these lines, the loop above checks nothing.
+        const logged = results.filter(({ lines }) =>
+          lines.includes(`saved ${step}/1/tool/1`),
+        );
+        expect(logged.length).toBeGreaterThan(kills.length * 0.8);
+
+        const killed = results.filter(({ lines }) => lines.includes("killed"));
+        expect(killed.length).toBeGreaterThan(kills.length * 0.8);
+      }),
+    ),
+  120_000,
+);
+
+test(
+  "a saved reply has its model, tokens and cost",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const { run } = yield* useAgent();
+
+        const rows = yield* sql`
+          SELECT r.payload::json #> '{value,exit,value}' AS reply FROM runs_v1_replies r
+          JOIN runs_v1_messages m ON m.request_id = r.request_id
+          WHERE m.entity_id = ${run.id}
+            AND m.payload::json->>'name' = 'agent/sender/work/1/request'
+        `;
+        expect(rows).toMatchObject([
+          {
+            reply: {
+              model: "model-a",
+              usage: { inputTokens: { cacheRead: 30, cacheWrite: 20 } },
+              cost: 0.25,
+            },
+          },
+        ]);
+      }),
+    ),
+  20_000,
+);

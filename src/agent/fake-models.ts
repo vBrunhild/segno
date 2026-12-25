@@ -65,7 +65,7 @@ export const fakeReply = (options: {
       type: "finish",
       reason: finishReason,
       usage: {
-        inputTokens: { uncached: 10, total: 10, cacheRead: 0, cacheWrite: 0 },
+        inputTokens: { uncached: 10, total: 60, cacheRead: 30, cacheWrite: 20 },
         outputTokens: { total: 5 },
       },
       metadata: { segno: { cost } },

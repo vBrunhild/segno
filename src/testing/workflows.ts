@@ -2,6 +2,7 @@
 import { Schema } from "effect";
 import { Workflow } from "effect/workflow";
 import { existsSync, readFileSync } from "node:fs";
+import { AskError } from "../agent/agent.ts";
 import { ProcessWorkerId } from "../process-worker-service.ts";
 
 const input = {
@@ -14,6 +15,11 @@ const input = {
       write: Schema.Finite,
       when: Schema.Literals(["before", "after"]),
     }),
+  ),
+
+  /** Stops the first worker of `UseAgent` that reaches this point. */
+  crash: Schema.optionalKey(
+    Schema.Literals(["request", "read", "send", "put"]),
   ),
 };
 
@@ -52,6 +58,14 @@ export const Progress = Workflow.make("Progress", {
 export const UseVm = Workflow.make("UseVm", {
   payload: input,
   success: Schema.Struct({ restarted: Schema.Boolean, output: Schema.String }),
+  idempotencyKey,
+});
+
+/** Its agent calls `read`, `send` and `put`, then answers with the result of `send`. */
+export const UseAgent = Workflow.make("UseAgent", {
+  payload: input,
+  success: Schema.Struct({ isFailure: Schema.Boolean, result: Schema.String }),
+  error: AskError,
   idempotencyKey,
 });
 

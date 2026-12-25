@@ -1,9 +1,12 @@
 /** The worker program of the tests. */
 import { Config, Effect, Layer, Schema } from "effect";
-import { MessageStorage } from "effect/cluster";
+import { MessageStorage, type Reply } from "effect/cluster";
+import { type Prompt, Tool, Toolkit } from "effect/ai";
 import { SqlClient } from "effect/sql";
 import { Activity, Workflow } from "effect/workflow";
 import { appendFileSync } from "node:fs";
+import * as Agent from "../agent/agent.ts";
+import { fakeReply, makeFakeModels } from "../agent/fake-models.ts";
 import { messageStorageLayer } from "../engine.ts";
 import { runProcessWorker } from "../process-worker.ts";
 import { RunVms } from "../vm/run-vms.ts";
@@ -16,6 +19,7 @@ import {
   Progress,
   readLog,
   TestInput,
+  UseAgent,
   UseVm,
 } from "./workflows.ts";
 
@@ -37,6 +41,79 @@ const crash = Activity.make({
   name: "crash",
   execute: Effect.sync(() => process.exit(1)),
 });
+
+const senderTools = [
+  Tool.make("read", { success: Schema.String }).annotate(Tool.Readonly, true),
+  Tool.make("send", { success: Schema.String }),
+  Tool.make("put", { success: Schema.String }).annotate(Tool.Idempotent, true),
+] as const;
+
+const sender = Agent.make("sender", {
+  instructions: "Read, send, then put.",
+  tools: senderTools,
+  output: UseAgent.successSchema,
+  maxTurns: 2,
+});
+
+const resultOfSend = (prompt: Prompt.Prompt) =>
+  prompt.content
+    .flatMap((message) => (message.role === "tool" ? message.content : []))
+    .find((part) => part.type === "tool-result" && part.name === "send");
+
+const useAgent = ({ log, crash }: TestInput) => {
+  const reach = (point: TestInput["crash"], line: string) =>
+    Effect.sync(() => {
+      write(log, line);
+      if (crash !== point || readLog(log).includes("crashed")) return;
+
+      write(log, "crashed");
+      process.exit(1);
+    });
+
+  const models = makeFakeModels(({ prompt, sessionId }) =>
+    Effect.gen(function* () {
+      const sent = resultOfSend(prompt);
+      yield* reach(
+        "request",
+        `request ${sent === undefined ? 1 : 2} ${sessionId}`,
+      );
+      if (sent === undefined)
+        return fakeReply({
+          calls: [
+            { name: "read", params: {} },
+            { name: "send", params: {} },
+            { name: "put", params: {} },
+          ],
+          cost: 0.25,
+        });
+
+      const { isFailure, result } = sent as Prompt.ToolResultPart;
+      return fakeReply({
+        calls: [{ name: "answer", params: { isFailure, result } }],
+        cost: 0.5,
+      });
+    }),
+  );
+
+  const tools = Toolkit.make(...senderTools).toLayer({
+    read: () => Effect.as(reach("read", "ran read"), "read"),
+    send: () => Effect.as(reach("send", "ran send"), "sent"),
+    put: () => Effect.as(reach("put", "ran put"), "put"),
+  });
+
+  return Effect.gen(function* () {
+    const conversation = yield* sender.start({ model: "model-a" });
+
+    return yield* conversation.ask({ name: "work", prompt: "Begin." });
+  }).pipe(Effect.provide([models.layer, tools]));
+};
+
+/** The engine also saves a temporary `Suspended` for a step that the workflow did not reach yet. */
+const hasResult = (reply: Reply.Reply<any>) =>
+  reply._tag === "WithExit" &&
+  reply.exit._tag === "Success" &&
+  Workflow.isResult(reply.exit.value) &&
+  reply.exit.value._tag === "Complete";
 
 /** Numbers the writes of this worker, logs them and stops the worker at the chosen one. */
 const observedStorageLayer = Layer.effect(
@@ -97,7 +174,9 @@ const observedStorageLayer = Layer.effect(
       saveReply: (reply) =>
         around(
           storage.saveReply(reply),
-          stepNames.get(String(reply.reply.requestId)),
+          hasResult(reply.reply)
+            ? stepNames.get(String(reply.reply.requestId))
+            : undefined,
         ),
       clearReplies: (requestId, options) =>
         around(storage.clearReplies(requestId, options)),
@@ -188,6 +267,8 @@ runProcessWorker(
         }).pipe(Effect.scoped, Effect.orDie),
       }),
     ),
+
+    implementWorkflow(UseAgent, useAgent),
 
     implementWorkflow(Fail, () => Effect.fail("the checks failed")),
   ],

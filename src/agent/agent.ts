@@ -65,6 +65,9 @@ const CUT_OFF =
 const ANSWER_REFUSED =
   "Segno did not accept this answer, because you have not seen the results of the other calls. Read them, then call `answer` again, alone.";
 
+const INTERRUPTED =
+  "This tool was interrupted and may have run. Check its effect before you call it again.";
+
 const Reply = Schema.Struct({
   prompt: Prompt.Prompt,
   finishReason: Response.FinishReason,
@@ -126,7 +129,7 @@ export interface Conversation<Answer> {
   }) => Effect.Effect<Answer, AskError, StepServices>;
 }
 
-/** Saves which worker starts a step. */
+/** Saves and returns the worker that started the step first. */
 const recordStart = Effect.fn("Agent.recordStart")(function* (step: string) {
   const { id } = yield* ProcessWorker;
 
@@ -228,37 +231,52 @@ const failureForAgent = (tool: Tool.Any | undefined, error: unknown) => {
   );
 };
 
+const hasAnnotation = (
+  tool: Tool.Any | undefined,
+  annotation: typeof Tool.Readonly,
+) => tool !== undefined && Context.get(tool.annotations, annotation);
+
+const isReadonly = (tool: Tool.Any | undefined) =>
+  hasAnnotation(tool, Tool.Readonly);
+
+const isSafeToRepeat = (tool: Tool.Any | undefined) =>
+  isReadonly(tool) || hasAnnotation(tool, Tool.Idempotent);
+
 const runTool = Effect.fn("Agent.runTool")(function* (
   step: string,
   call: Prompt.ToolCallPart,
   toolkit: AgentTools,
 ) {
-  yield* recordStart(step);
+  const tool = toolkit.tools[call.name];
+  const { id } = yield* ProcessWorker;
+  const startedBy = yield* recordStart(step);
+
+  const mayHaveRun =
+    startedBy !== id && tool !== undefined && !isSafeToRepeat(tool);
+
+  const handle = toolkit.handle(call.name, call.params, call.id).pipe(
+    Effect.flatMap((results) => Stream.runCollect(results)),
+    Effect.flatMap((results) => {
+      const last = results.findLast(({ preliminary }) => !preliminary);
+      if (last === undefined)
+        return Effect.die(new Error(`"${call.name}" gave no result`));
+
+      return Effect.succeed({
+        isFailure: last.isFailure,
+        result: AiError.isAiError(last.result)
+          ? last.result.message
+          : (last.encodedResult as Schema.Json),
+      });
+    }),
+    Effect.catch((error) => failureForAgent(tool, error)),
+  );
 
   return yield* Activity.make({
     name: step,
     success: ToolOutput,
-    execute: toolkit.handle(call.name, call.params, call.id).pipe(
-      Effect.flatMap((results) => Stream.runCollect(results)),
-      Effect.flatMap((results) => {
-        const last = results.findLast(({ preliminary }) => !preliminary);
-        if (last === undefined)
-          return Effect.die(new Error(`"${call.name}" gave no result`));
-
-        return Effect.succeed({
-          isFailure: last.isFailure,
-          result: AiError.isAiError(last.result)
-            ? last.result.message
-            : (last.encodedResult as Schema.Json),
-        });
-      }),
-      Effect.catch((error) => failureForAgent(toolkit.tools[call.name], error)),
-    ),
+    execute: mayHaveRun ? Effect.succeed(failure(INTERRUPTED)) : handle,
   });
 });
-
-const isReadonly = (tool: Tool.Any | undefined) =>
-  tool !== undefined && Context.get(tool.annotations, Tool.Readonly);
 
 /** The results have the order of the calls. */
 const runTools = Effect.fn("Agent.runTools")(function* (
