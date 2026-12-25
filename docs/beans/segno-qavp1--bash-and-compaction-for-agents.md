@@ -1,6 +1,6 @@
 ---
 # segno-qavp1
-title: File tools, bash and compaction for agents
+title: bash and compaction for agents
 status: draft
 type: feature
 priority: normal
@@ -12,11 +12,11 @@ blocked_by:
     - segno-ls46j
 ---
 
-- [ ] `read` or `full` access, always in the sandbox
-- [ ] Reject paths outside the directory, also through symbolic links
+- [ ] `bash`, always in the sandbox. The first version has no file tools
+- [ ] `read` or `full` access. The sandbox enforces `read`, because a check of the command cannot
 - [ ] Compaction for long conversations
 
 ## Related experiments
 
 - `segno-44cbf` compares ways to shorten the context.
-- `segno-237uz` tests if the file tools are needed. Decide before this work starts if the first version has only `bash`.
+- `segno-237uz` tests if file tools are worth adding.

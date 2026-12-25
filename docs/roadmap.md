@@ -33,7 +33,7 @@ A typical workflow prepares a checkout, asks a worker agent, runs the checks and
 | Worker limit | Counts only runs that need a process now. |
 | Start a run from a workflow | A workflow starts runs and waits until one of them ends. Cancel stops the child runs first. |
 | Agent definitions and agent loop | Typed answers, a conversation that continues after a rework, and retries after a failure of the model API. |
-| File tools and `bash` | `read` or `full` access for each request, only in the sandbox. |
+| `bash` for agents | Only in the sandbox. The first version has no file tools. An experiment decides if they are worth adding (`segno-237uz`). |
 | Compaction | An agent can take many turns for one answer. |
 | Price list | The cost of each reply is an event. |
 
