@@ -70,7 +70,7 @@ A task names its workflow:
 
 The input schema of the workflow validates `input`. Segno saves the source of each task.
 
-Segno does not choose the workflow. The source names it, for example `ClassifyEmail` for each new email.
+Segno does not choose the workflow. The source names it.
 
 ### Decisions
 
@@ -385,7 +385,7 @@ Segno does not use Redis, because Postgres covers the queue and the notification
 - Repository content can contain instructions that attack an agent. Each agent gets only the tools that its role needs.
 - A directory is not a security boundary. The file tools and `bash` of an agent therefore always run in a sandbox, see [the roadmap](roadmap.md#sandbox). The file tools also reject paths outside the directory, also through symbolic links.
 
-A source with input from other people, such as GitHub issues, needs an authorization rule before Segno supports it. An email can start only `ClassifyEmail`.
+A source with input from other people, such as GitHub issues, needs an authorization rule before Segno supports it. An email can start only the workflow that the settings name for it.
 
 ## Risks
 

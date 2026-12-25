@@ -13,7 +13,7 @@ blocked_by:
 
 ## Hypothesis
 
-A new worker that gets the task, the diff and the review findings fixes a page at a lower cost than the first worker that continues its long conversation, with the same success.
+A new worker that gets the task, the diff and the review findings fixes a task at a lower cost than the first worker that continues its long conversation, with the same success.
 
 ## Why
 
@@ -28,16 +28,16 @@ The evidence is mixed, so this experiment can fail.
 
 ## Experiment
 
-Take pages that the reviewer sent back. Start both variants from the same commit and findings:
+Take tasks that the reviewer sent back. Start both variants from the same commit and findings:
 
 1. Continue the conversation
 2. Start a new worker with the task, the diff and the findings
 
-Measure accepted pages, cost, cached tokens and turns.
+Measure accepted tasks, cost, cached tokens and turns.
 
 ## Decision rule (proposal)
 
-Adopt new sessions if they cost less and do not get fewer pages accepted, beyond the spread of the baseline.
+Adopt new sessions if they cost less and do not get fewer tasks accepted, beyond the spread of the baseline.
 
 ## Result
 

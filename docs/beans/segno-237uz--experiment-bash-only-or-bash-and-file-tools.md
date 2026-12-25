@@ -39,7 +39,7 @@ Keep only `bash` if it is not worse in success and costs less.
 
 ## Notes
 
-- The order is open. `segno-qavp1` plans the file tools before the first page. If the first version has only `bash`, this experiment decides if we build the file tools at all.
+- The first version has only `bash`. This experiment decides if we build the file tools at all.
 - `bash` cannot be limited to `read` access by a tool check. The sandbox must enforce it.
 
 ## Result

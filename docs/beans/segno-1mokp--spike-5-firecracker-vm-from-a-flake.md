@@ -8,8 +8,6 @@ updated_at: 2026-12-23T00:47:03Z
 parent: segno-3kyrb
 ---
 
-Result: `spikes/micro-vm/README.md`.
-
 - [x] A flake builds the VM
 - [x] Copies restored from a snapshot have separate databases
 - [x] The seed disk does not change

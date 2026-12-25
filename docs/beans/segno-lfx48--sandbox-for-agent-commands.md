@@ -9,7 +9,7 @@ updated_at: 2026-12-23T01:53:05Z
 parent: segno-3kyrb
 ---
 
-Every agent with file tools or `bash` must use a Firecracker micro VM. A draft of a workflow runs completely in one. See "Sandbox" in `docs/roadmap.md` and the results in `spikes/micro-vm/README.md`.
+Every agent with file tools or `bash` must use a Firecracker micro VM. A draft of a workflow runs completely in one. See "Sandbox" in `docs/roadmap.md`.
 
 Decisions:
 

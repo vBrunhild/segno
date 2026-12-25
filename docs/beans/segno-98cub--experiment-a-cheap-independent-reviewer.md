@@ -17,7 +17,7 @@ A cheap reviewer that sees only the requirements and the diff finds as many real
 
 ## Why
 
-Each page has at least one review, and a page can go back twice. We want a lower cost for each accepted page without more accepted mistakes.
+Each task has at least one review, and can go back for rework. We want a lower cost for each accepted task without more accepted mistakes.
 
 ## Sources
 
@@ -27,7 +27,7 @@ Each page has at least one review, and a page can go back twice. We want a lower
 
 ## Experiment
 
-Compare on the same set of finished pages, some with known mistakes:
+Compare on the same set of finished tasks, some with known mistakes:
 
 1. Expensive model, requirements and diff
 2. Cheap model, requirements and diff

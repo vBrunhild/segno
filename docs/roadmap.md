@@ -37,25 +37,19 @@ A typical workflow prepares a checkout, asks a worker agent, runs the checks and
 | Compaction | An agent can take many turns for one answer. |
 | Price list | The cost of each reply is an event. |
 
+## Stage 2: sources and notifications
 
-## Stage 2: classify email
-
-Result: Segno watches a Gmail inbox and sends a push message for each important email.
+Result: Segno starts runs for events from other services, and a workflow can send a push message.
 
 | Feature | Notes |
 | --- | --- |
-| Secrets for each workflow | Only the email workflow gets the Gmail token. |
+| Secrets for each workflow | A workflow gets only the secrets that it names. |
 | Gmail source | Polls for new messages and submits one task for each. Saves its position in Postgres. Push needs Google Cloud Pub/Sub, so it can come later. |
 | `decide` | Asks Jev first, then a language model. Saves the answer, the confidence and the model that decided. |
 | `notify` | Sends a message through the ntfy server of the user, with an access token. |
-| Deployment | A container for the VPS, with a proxy for TLS. Test that workers start in it. |
-| `ClassifyEmail` | The message ID is the idempotency key, so an email is classified once. |
+| Deployment | A container, with a proxy for TLS. Test that workers start in it. |
 
-Set the confidence limit with a set of real emails that the user labelled. Measure missed important emails separately from false alarms.
-
-The full email text can go to TypeSafe and to the provider of the language model. The user agreed to this.
-
-The email text is untrusted. The models only return a label, and code decides what happens next.
+The text of an email is untrusted. The models only return a label, and code decides what happens next.
 
 ## Stage 3: control runs
 
@@ -131,24 +125,24 @@ Each sandbox is a Firecracker micro VM, because a sandbox without a VM shares th
 
 The root service `segno-vmd` starts each VM under `jailer` of Firecracker, with its own user ID and without a network interface. `jailer` needs root, so this small service is the only part that runs as root. Segno runs as a normal user.
 
-The spike in `spikes/micro-vm/` showed:
+A spike showed:
 
 - A VM with two databases and a web server boots in about 8 seconds. The copy of its write disks comes on top.
 - The VM has no shared folder. Git moves commits in and out through vsock.
 - `jj commit` in the VM takes about 0.3 seconds with 10 new files, and 0.6 seconds with 2,000. A test killed the VM during commits. With the default ext4 options, 6 of 8 kills damaged the repository. With `nodelalloc`, 0 of 7 did. A new `jj` repository from the last saved commit worked after all 7 damaged cases, and no saved step was lost.
 - jj-vfs and jj-server are not used. jj-vfs lost files after `sync` when its process was killed. jj-server needed 26 to 53 seconds for 2,000 new files, and one token gives access to all repositories.
 
-Later, snapshots can make the start faster. A copy of a running VM with the same environment was ready in 2.5 to 5.6 seconds. Three points need a solution first:
+Later, snapshots can make the start faster. A copy of the same VM, already running, was ready in 2.5 to 5.6 seconds. Three points need a solution first:
 
 - Firecracker does not defend against a crafted snapshot, so `segno-vmd` must create each snapshot itself from an imported image.
 - The clock of a copy is old after the restore, so Segno must set it.
 - Programs that create secrets must start after the restore, because copies start with the same memory.
 
-A VM needs `/dev/kvm`. The VPS does not have it, so agents with file tools or `bash` cannot run there. The email workflow does not need them.
+A VM needs `/dev/kvm`. Many virtual servers do not have it, so agents with file tools or `bash` cannot run there. Other workflows can.
 
 Two rules follow for work on a repository:
 
-- **Each slot gets its own clone.** The workspaces of one jj repository share a store, so a sandbox with write access to that store could change all of them. A step outside the sandbox fetches the result from the clone.
+- **Each run gets its own clone.** The workspaces of one jj repository share a store, so a sandbox with write access to that store could change all of them. A step outside the sandbox fetches the result from the clone.
 - **Files from an agent are not trusted outside the sandbox.** Hooks and configuration in the clone could run commands. Steps outside the sandbox must not run them.
 
 Not tested yet: a complete agent request in the VM, and whether the limits for memory, processes and time hold.

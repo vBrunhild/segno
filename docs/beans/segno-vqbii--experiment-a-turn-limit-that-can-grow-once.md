@@ -17,7 +17,7 @@ A low turn limit with one extension costs less than one high limit and solves as
 
 ## Why
 
-A worker that is stuck uses turns until its limit. We want to spend less on such runs and still give hard pages enough turns.
+A worker that is stuck uses turns until its limit. We want to spend less on such runs and still give hard tasks enough turns.
 
 ## Sources
 

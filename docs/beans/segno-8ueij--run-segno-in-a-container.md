@@ -1,6 +1,6 @@
 ---
 # segno-8ueij
-title: Run Segno in a container on the VPS
+title: Run Segno in a container
 status: todo
 type: task
 created_at: 2026-12-22T23:18:06Z
