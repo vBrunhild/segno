@@ -13,6 +13,7 @@ import { RunVms } from "../vm/run-vms.ts";
 import { implementWorkflow, waitForApproval } from "../workflow.ts";
 import {
   Approve,
+  ApproveBesideAgent,
   Background,
   Crash,
   Fail,
@@ -68,7 +69,7 @@ const resultOf = (tool: string, prompt: Prompt.Prompt) =>
 const coder = Agent.make("coder", {
   instructions: "Run a command.",
   tools: [],
-  output: UseBash.successSchema,
+  output: ApproveBesideAgent.successSchema,
   maxTurns: 2,
 });
 
@@ -100,6 +101,50 @@ const useBash = ({ log }: TestInput) => {
     });
 
     return yield* conversation.ask({ name: "work", prompt: "Begin." });
+  }).pipe(Effect.scoped, Effect.provide(models.layer));
+};
+
+const approveBesideAgent = ({ log }: TestInput) => {
+  const models = makeFakeModels(({ prompt }) =>
+    Effect.gen(function* () {
+      const ran = resultOf("bash", prompt);
+      if (ran !== undefined)
+        return fakeReply({
+          calls: [
+            {
+              name: "answer",
+              params: { isFailure: ran.isFailure, result: ran.result },
+            },
+          ],
+        });
+
+      write(log, "ran request");
+      yield* Effect.sleep("1 second");
+
+      const command = `echo "ran bash" >> '${log}'; sleep 1; echo done`;
+      return fakeReply({ calls: [{ name: "bash", params: { command } }] });
+    }),
+  );
+
+  return Effect.gen(function* () {
+    write(log, "body");
+    const vms = yield* RunVms;
+    const vm = yield* vms
+      .start({ name: "main", image: "test" })
+      .pipe(Effect.orDie);
+    const conversation = yield* coder.start({
+      model: "model-a",
+      checkout: { vm, directory: "/" },
+    });
+
+    const [answer] = yield* Effect.all(
+      [
+        conversation.ask({ name: "work", prompt: "Begin." }),
+        waitForApproval("merge"),
+      ],
+      { concurrency: "unbounded" },
+    );
+    return answer;
   }).pipe(Effect.scoped, Effect.provide(models.layer));
 };
 
@@ -335,6 +380,8 @@ runProcessWorker(
     implementWorkflow(UseAgent, useAgent),
 
     implementWorkflow(UseBash, useBash),
+
+    implementWorkflow(ApproveBesideAgent, approveBesideAgent),
 
     implementWorkflow(Fail, () => Effect.fail("the checks failed")),
   ],

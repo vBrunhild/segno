@@ -18,6 +18,7 @@ import type { VmSettings } from "../vm/settings.ts";
 import { ImageId, VmId } from "../vm/vmd.ts";
 import {
   Approve,
+  ApproveBesideAgent,
   Background,
   Crash,
   Fail,
@@ -57,6 +58,7 @@ const registry = makeRegistry({
     registerWorkflow(UseVm, "Uses a VM"),
     registerWorkflow(LoseVm, "Loses its VM"),
     registerWorkflow(UseBash, "Runs a command of an agent"),
+    registerWorkflow(ApproveBesideAgent, "Waits while an agent works"),
     registerWorkflow(UseAgent, "Asks an agent"),
     registerWorkflow(ShowModel, "Asks for a model"),
   ],
@@ -541,6 +543,38 @@ test(
   20_000,
 );
 
+test.each(["ran request", "ran bash"])(
+  "an approval during a step of an agent does not run the step again: %s",
+  (step) =>
+    withVms(() =>
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("ApproveBesideAgent");
+        yield* Effect.sync(() => readLog(log)).pipe(
+          Effect.repeat({
+            until: (lines) => lines.includes(step),
+            schedule: Schedule.spaced("20 millis"),
+          }),
+        );
+        yield* approve(id);
+
+        expect(yield* waitFor(id, ...ended)).toMatchObject({
+          status: "succeeded",
+          result: {
+            isFailure: false,
+            result: { exitCode: 0, output: "done\n", omittedBytes: 0 },
+          },
+        });
+
+        const lines = readLog(log);
+        expect(count(lines, "worker")).toBe(1);
+        expect(count(lines, "body")).toBe(2);
+        expect(count(lines, "ran request")).toBe(1);
+        expect(count(lines, "ran bash")).toBe(1);
+      }),
+    ),
+  20_000,
+);
+
 test("a workflow can use the models and the ID of its worker", async () => {
   const results = await withProcessWorkers(
     Effect.gen(function* () {
@@ -711,6 +745,13 @@ test(
             },
           },
         ]);
+
+        const starts = yield* sql`
+          SELECT payload::json->>'name' AS name FROM runs_v1_messages
+          WHERE entity_id = ${run.id}
+            AND payload::json->>'name' LIKE 'agent/sender/work/%/request/start'
+        `;
+        expect(starts).toHaveLength(2);
       }),
     ),
   20_000,

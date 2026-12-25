@@ -71,7 +71,15 @@ export const LoseVm = Workflow.make("LoseVm", {
 /** Its agent runs one command that has no end, then answers with the result. */
 export const UseBash = Workflow.make("UseBash", {
   payload: input,
-  success: Schema.Struct({ isFailure: Schema.Boolean, result: Schema.String }),
+  success: Schema.Struct({ isFailure: Schema.Boolean, result: Schema.Json }),
+  error: AskError,
+  idempotencyKey,
+});
+
+/** As `UseBash`, but the command ends, and an approval can come while the agent works. */
+export const ApproveBesideAgent = Workflow.make("ApproveBesideAgent", {
+  payload: input,
+  success: Schema.Struct({ isFailure: Schema.Boolean, result: Schema.Json }),
   error: AskError,
   idempotencyKey,
 });

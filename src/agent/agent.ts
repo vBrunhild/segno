@@ -4,6 +4,7 @@ import {
   Duration,
   Effect,
   Result,
+  Schedule,
   Schema,
   Semaphore,
   Stream,
@@ -59,6 +60,11 @@ const RESERVED_NAMES = [ANSWER, BASH];
 const REPLY_LIMIT = Duration.minutes(10);
 /** Before the second send and each later one. */
 const RETRY_WAITS = [1, 2, 4, 8].map((seconds) => Duration.seconds(seconds));
+/** A provider can ask for hours, for example until a quota resets. */
+const LONGEST_WAIT = Duration.minutes(5);
+
+/** By default, the engine runs a step up to 11 times if it ends in an interrupt. */
+const NO_RETRY = Schedule.recurs(0);
 
 const CONTINUE = "Continue, or call the tool `answer` with your result.";
 const CUT_OFF =
@@ -136,6 +142,11 @@ export interface Conversation<Answer> {
   }) => Effect.Effect<Answer, AskError, StepServices>;
 }
 
+/*
+ * The steps are uninterruptible. An approval in another branch of the workflow interrupts the
+ * body and replays it, so a step that is not saved yet would run a second time.
+ */
+
 /** Saves and returns the worker that started the step first. */
 const recordStart = Effect.fn("Agent.recordStart")(function* (step: string) {
   const { id } = yield* ProcessWorker;
@@ -144,7 +155,7 @@ const recordStart = Effect.fn("Agent.recordStart")(function* (step: string) {
     name: `${step}/start`,
     success: ProcessWorkerId,
     execute: Effect.succeed(id),
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 const noReplyInTime = Effect.fail(
@@ -172,7 +183,9 @@ const withRetries = Effect.fn("Agent.withRetries")(function* <A, R>(
     if (Result.isSuccess(reply)) return reply.success;
 
     const { isRetryable, retryAfter = Duration.zero } = reply.failure;
-    if (!isRetryable) return yield* reply.failure;
+    const isTooLong = Duration.isGreaterThan(retryAfter, LONGEST_WAIT);
+    if (!isRetryable || isTooLong) return yield* reply.failure;
+
     yield* Effect.sleep(Duration.max(wait, retryAfter));
   }
 
@@ -194,6 +207,7 @@ const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
     name: step,
     success: Reply,
     error: RequestError,
+    interruptRetryPolicy: NO_RETRY,
     execute: Effect.gen(function* () {
       const languageModel = yield* models.languageModel(conversation);
       const { content, finishReason, usage } =
@@ -222,7 +236,7 @@ const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
           : new ModelFailed({ agent, reason: error.message }),
       ),
     ),
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 /** The agent can react to an expected failure. A defect is a bug and fails the run. */
@@ -237,6 +251,10 @@ const failureForAgent = (tool: Tool.Any | undefined, error: unknown) => {
     Effect.orDie,
   );
 };
+
+/** The model chooses the name, so it can also be `constructor`. */
+const findTool = ({ tools }: AgentTools, name: string) =>
+  Object.hasOwn(tools, name) ? tools[name] : undefined;
 
 const hasAnnotation = (
   tool: Tool.Any | undefined,
@@ -255,7 +273,7 @@ const runTool = Effect.fn("Agent.runTool")(function* (
   toolkit: AgentTools,
   checkout: Checkout | undefined,
 ) {
-  const tool = toolkit.tools[call.name];
+  const tool = findTool(toolkit, call.name);
   const { id } = yield* ProcessWorker;
   const startedBy = yield* recordStart(step);
 
@@ -284,6 +302,7 @@ const runTool = Effect.fn("Agent.runTool")(function* (
   return yield* Activity.make({
     name: step,
     success: ToolOutput,
+    interruptRetryPolicy: NO_RETRY,
     execute: Effect.gen(function* () {
       const { isFailure, result } = yield* output;
       if (checkout === undefined || call.name !== BASH)
@@ -291,7 +310,7 @@ const runTool = Effect.fn("Agent.runTool")(function* (
 
       return { isFailure, result: yield* withRestartNote(checkout.vm, result) };
     }),
-  });
+  }).pipe(Effect.uninterruptible);
 });
 
 /** The results have the order of the calls. */
@@ -303,7 +322,7 @@ const runTools = Effect.fn("Agent.runTools")(function* (
 ) {
   const canRunInParallel = calls
     .filter(({ name }) => name !== ANSWER)
-    .every(({ name }) => isReadonly(toolkit.tools[name]));
+    .every(({ name }) => isReadonly(findTool(toolkit, name)));
 
   return yield* Effect.forEach(
     calls,
@@ -370,7 +389,8 @@ export function make<
   checkTools(tools);
 
   const answerTool = Tool.make(ANSWER, {
-    description: "Ends your work and returns your result. Call it alone.",
+    description:
+      "Ends your work and returns your result. A reply with only text does not end your work. Call this tool alone.",
     parameters: output,
   });
   const decodeAnswer = Schema.decodeUnknownEffect(Schema.toCodecJson(output));

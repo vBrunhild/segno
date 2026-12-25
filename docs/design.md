@@ -265,7 +265,7 @@ If all calls of a reply are marked `Tool.Readonly`, they run in parallel. Otherw
 | `ReplyCutOff` | The token limit cut off two replies in sequence. |
 | `TooManyTurns` | The agent reached its turn limit without a valid answer. |
 
-Segno sends a request at most 5 times, with a longer wait before each retry. It retries only errors that can go away, such as a rate limit or a network error. A wrong key or an invalid request fails at once. A request without a complete reply after 10 minutes counts as a network error.
+Segno sends a request at most 5 times, with a longer wait before each retry. It retries only errors that can go away, such as a rate limit or a network error. A wrong key or an invalid request fails at once. If the provider asks for a wait of more than 5 minutes, the request also fails at once. A request without a complete reply after 10 minutes counts as a network error.
 
 The conversation stays after an error. The workflow can continue it with another `ask`.
 
@@ -290,6 +290,8 @@ A new worker replays the saved steps and continues at the first step without a r
 | During a tool that is safe to repeat | It runs the tool again. |
 | During another tool, such as `bash` | It does not run the tool again. The agent gets the message that the tool was interrupted and may have run. |
 
+An approval in another branch of the workflow does not stop a request or a tool of an agent. The workflow continues with the approval after that step ends. A step that the workflow defines itself does not have this protection yet, so an approval can run it twice.
+
 ### `bash`
 
 An agent with a checkout gets the tool `bash`. An agent without a checkout has only the tools of its definition. The first version has no file tools, so the agent reads and changes files with commands.
@@ -299,10 +301,10 @@ An agent with a checkout gets the tool `bash`. An agent without a checkout has o
 - The time limit is 2 minutes. The agent can ask for at most 30 minutes, for example for a test suite. At the limit, the command and its child processes stop, and the agent gets the output so far.
 - The agent gets the exit code and the last 30,000 characters of the output. If the start is missing, the result says how much. The agent can write a long output to a file and search in it.
 - Segno runs `sync` in the VM before it saves the result.
-- An exit code other than 0 is a normal result, not an error of the workflow.
+- An exit code other than 0 is a normal result, not an error of the workflow. A signal that ends the command gives 128 plus its number, as in a shell. For example, SIGKILL gives 137.
 - If the connection to the VM breaks, or the VM is silent for 30 seconds, or a command has no result 30 seconds after its time limit, Segno treats the VM as stopped, and the worker exits.
 - If the command cannot start, for example because the directory is gone, the agent gets the reason.
-- There is no tool for background commands. A command can start a program in the background, but the program ends with the VM. The first `bash` result after a restart of the VM says that background programs are gone.
+- There is no tool for background commands. A command can start a program in the background. The program continues after the command, and it ends with the VM. If the command reaches its time limit, the program stops too. The first `bash` result after a restart of the VM says that background programs are gone.
 
 ### Access
 
@@ -409,7 +411,7 @@ The file system of the repository uses the ext4 option `nodelalloc`, which makes
 ## Guarantees
 
 1. Segno never runs a step again after it saves the result of that step.
-2. A step can run twice if the worker stops before it saves the result.
+2. A step can run twice if the worker stops before it saves the result, or if an approval arrives while the step runs. The second case does not apply to the steps of an agent.
 3. A saved model reply or tool result is never requested again. A model request that a crash interrupts can run again.
 4. A tool that is not marked as safe to repeat never runs twice for the same call.
 5. A run always uses the bundle that it started with. If that bundle cannot run, the run stops and shows the reason.

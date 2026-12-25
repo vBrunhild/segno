@@ -316,6 +316,7 @@ describe("limits", () => {
 
     expect(result).toEqual({ count: 1 });
     expect(looks).toEqual([]);
+    expect(rolesOf(models.requests[1])).toEqual(["system", "user", "user"]);
     expect(lastText(models.requests[1])).toContain("cut off");
   });
 
@@ -455,6 +456,16 @@ describe("failed requests", () => {
     expect(waitsOf(models.seconds)).toEqual([30]);
   });
 
+  test("a wait of hours fails the request at once", async () => {
+    const retryAfter = Duration.hours(3);
+    const models = timed(failed(new AiError.RateLimitError({ retryAfter })));
+
+    expect(await runInTestTime(models.layer, askOnceError())).toBe(
+      "ModelFailed",
+    );
+    expect(models.seconds).toHaveLength(1);
+  });
+
   test("an error that cannot go away is not sent again", async () => {
     const reasons = [
       new AiError.AuthenticationError({ kind: "InvalidKey" }),
@@ -566,6 +577,78 @@ describe("tools", () => {
       "start c",
       "end c",
     ]);
+  });
+
+  test("tools that change something never run in parallel", async () => {
+    const put = Tool.make("put").annotate(Tool.Idempotent, true);
+    const writer = Agent.make("writer", {
+      instructions: "Put twice.",
+      tools: [put],
+      output: Schema.Struct({}),
+      maxTurns: 2,
+    });
+    const models = scripted(
+      {
+        calls: [
+          { name: "put", params: {} },
+          { name: "put", params: {} },
+        ],
+      },
+      { calls: [{ name: "answer", params: {} }] },
+    );
+    const events: Array<string> = [];
+
+    const handlers = Toolkit.make(put).toLayer({
+      put: () =>
+        Effect.gen(function* () {
+          events.push("start");
+          yield* Effect.sleep("10 millis");
+          events.push("end");
+        }),
+    });
+    const body: Body = Effect.gen(function* () {
+      const conversation = yield* writer.start({ model: "model-a" });
+      return yield* conversation.ask({ name: "first", prompt: "Begin." });
+    }).pipe(Effect.provide(handlers), Effect.orDie);
+
+    await run(models.layer, body);
+
+    expect(events).toEqual(["start", "end", "start", "end"]);
+  });
+
+  test("a call with the name of an object method is a failure for the agent", async () => {
+    const names = ["constructor", "toString", "__proto__"];
+    const models = scripted(
+      { calls: names.map((name) => ({ name, params: {} })) },
+      { calls: [answer(1)] },
+    );
+
+    expect(await run(models.layer, askOnce)).toEqual({ count: 1 });
+    expect(lastResults(models.requests[1])).toEqual(
+      names.map((name) => ({
+        name,
+        isFailure: true,
+        result: expect.stringContaining(name),
+      })),
+    );
+  });
+
+  test("a tool that interrupts itself runs once", async () => {
+    let runs = 0;
+    const models = scripted({ calls: [changeTo("a")] });
+    const ended = run(models.layer, askOnce, {
+      change: () =>
+        Effect.suspend(() => {
+          runs++;
+          return Effect.interrupt;
+        }),
+    });
+
+    await ended.then(
+      () => undefined,
+      () => undefined,
+    );
+    expect(runs).toBe(1);
   });
 
   test("the agent gets the failures of its calls", async () => {
