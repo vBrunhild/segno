@@ -6,8 +6,15 @@ export function startGuestProgram(directory: string) {
   const socket = join(directory, "guest.sock");
   const programs = join(directory, "programs");
   mkdirSync(programs);
+  const syncs = join(directory, "syncs");
   // The real one waits for all disks of the host, which can take many seconds.
-  writeFileSync(join(programs, "sync"), "#!/bin/sh\n", { mode: 0o755 });
+  writeFileSync(
+    join(programs, "sync"),
+    `#!/bin/sh\necho sync >> '${syncs}'\n`,
+    {
+      mode: 0o755,
+    },
+  );
 
   const program = Bun.spawn(
     [process.execPath, join(import.meta.dir, "../vm/guest-program.ts")],
@@ -22,6 +29,8 @@ export function startGuestProgram(directory: string) {
 
   return {
     socket,
+    /** Has a line for each `sync`. */
+    syncs,
     pause: () => program.kill("SIGSTOP"),
     resume: () => program.kill("SIGCONT"),
     stop: () => {

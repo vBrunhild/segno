@@ -141,16 +141,20 @@ test("stops a command when the worker cancels the request", async () => {
 test("writes and reads the same bytes", async () => {
   const path = join(directory, "new", "file.bin");
   const content = new Uint8Array([0, 255, 10, 13, 128]);
+  // A new connection also does a `sync`.
+  const forgetSyncs = Effect.sync(() => rmSync(program.syncs));
 
   const read = await withGuest((guest) =>
     guest
       .writeFile({ path, content })
       .pipe(
+        Effect.andThen(forgetSyncs),
         Effect.andThen(guest.sync()),
         Effect.andThen(guest.readFile({ path })),
       ),
   );
   expect(Array.from(read)).toEqual(Array.from(content));
+  expect(readFileSync(program.syncs, "utf8")).toBe("sync\n");
 });
 
 test("reports a file that does not exist", async () => {
@@ -171,6 +175,29 @@ test("does not wait for a program in the background", async () => {
     omittedBytes: 0,
   });
 });
+
+test("a command that a signal ends keeps its output", async () => {
+  expect(await run("echo before; kill -KILL $$")).toEqual({
+    exitCode: 137,
+    output: "before\n",
+    omittedBytes: 0,
+  });
+});
+
+test.each([0, 3])(
+  "a program in the background survives exit code %i and can still write",
+  async (exitCode) => {
+    const file = join(directory, `background-${exitCode}`);
+    const result = await run(
+      `(sleep 0.5; head -c 1000000 /dev/zero; echo alive > ${file}) & exit ${exitCode}`,
+    );
+    expect(result.exitCode).toBe(exitCode);
+    expect(existsSync(file)).toBe(false);
+
+    await Bun.sleep(800);
+    expect(readFileSync(file, "utf8")).toBe("alive\n");
+  },
+);
 
 test("waits when the VM accepts connections before the program listens", async () => {
   const startingVsock = join(directory, "starting.sock");
