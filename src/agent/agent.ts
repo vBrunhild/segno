@@ -1,0 +1,376 @@
+/** Agents that work in turns until they answer. Each model reply and tool result is a step. */
+import { Context, Effect, Result, Schema, Semaphore, Stream } from "effect";
+import { AiError, Prompt, Response, Tool, Toolkit } from "effect/ai";
+import { Activity, WorkflowEngine } from "effect/workflow";
+import { createHash } from "node:crypto";
+import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
+import {
+  type ConversationOptions,
+  Models,
+  type PromptCache,
+  type Thinking,
+} from "./models.ts";
+
+export class TooManyTurns extends Schema.TaggedError<
+  TooManyTurns,
+  { readonly brand: unique symbol }
+>()("TooManyTurns", { agent: Schema.String, maxTurns: Schema.Int }) {}
+
+/** The token limit cut off two replies in sequence. */
+export class ReplyCutOff extends Schema.TaggedError<
+  ReplyCutOff,
+  { readonly brand: unique symbol }
+>()("ReplyCutOff", { agent: Schema.String }) {}
+
+export const AskError = Schema.Union([TooManyTurns, ReplyCutOff]);
+export type AskError = typeof AskError.Type;
+
+const ANSWER = "answer";
+const RESERVED_NAMES = [ANSWER, "bash"];
+
+const CONTINUE = "Continue, or call the tool `answer` with your result.";
+const CUT_OFF =
+  "The token limit cut off your reply. Nothing of it ran. Send a shorter reply.";
+const ANSWER_REFUSED =
+  "Segno did not accept this answer, because you have not seen the results of the other calls. Read them, then call `answer` again, alone.";
+
+const Reply = Schema.Struct({
+  prompt: Prompt.Prompt,
+  finishReason: Response.FinishReason,
+  model: Schema.String,
+  usage: Response.Usage,
+  /** In dollars. Null if the provider did not report it. */
+  cost: Schema.NullOr(Schema.Finite),
+});
+
+const ToolOutput = Schema.Struct({
+  isFailure: Schema.Boolean,
+  result: Schema.Json,
+});
+type ToolOutput = typeof ToolOutput.Type;
+
+const failure = (result: Schema.Json): ToolOutput => ({
+  isFailure: true,
+  result,
+});
+
+const decodeCost = Schema.decodeUnknownOption(
+  Schema.Struct({ cost: Schema.Finite }),
+);
+
+/**
+ * The tools of an agent without their exact types, because the loop finds a tool by the name
+ * that the model sent. `ask` provides the services of the handlers.
+ */
+interface AgentTools {
+  readonly tools: Readonly<Record<string, Tool.Any>>;
+  readonly handle: (
+    name: string,
+    params: unknown,
+    callId: string,
+  ) => Effect.Effect<
+    Stream.Stream<Tool.HandlerResult<Tool.Any>, NonNullable<unknown>>,
+    AiError.AiError
+  >;
+}
+
+type ToolServices<Tools extends ReadonlyArray<Tool.Any>> =
+  | Tool.HandlersFor<Toolkit.ToolsByName<Tools>>
+  | Tool.HandlerServices<Tools[number]>;
+
+type StepServices =
+  | WorkflowEngine.WorkflowEngine
+  | WorkflowEngine.WorkflowInstance;
+
+type Output = Schema.Struct<Schema.Struct.Fields> & {
+  readonly DecodingServices: never;
+  readonly EncodingServices: never;
+};
+
+export interface Conversation<Answer> {
+  /** `name` is unique in the run. */
+  readonly ask: (options: {
+    readonly name: string;
+    readonly prompt: string;
+  }) => Effect.Effect<Answer, AskError, StepServices>;
+}
+
+/** Saves which worker starts a step. */
+const recordStart = Effect.fn("Agent.recordStart")(function* (step: string) {
+  const { id } = yield* ProcessWorker;
+
+  return yield* Activity.make({
+    name: `${step}/start`,
+    success: ProcessWorkerId,
+    execute: Effect.succeed(id),
+  });
+});
+
+const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
+  readonly step: string;
+  readonly conversation: ConversationOptions;
+  readonly messages: ReadonlyArray<Prompt.Message>;
+  readonly toolkit: Toolkit.WithHandler<{}>;
+}) {
+  const { step, conversation, messages, toolkit } = options;
+  const models = yield* Models;
+  yield* recordStart(step);
+
+  return yield* Activity.make({
+    name: step,
+    success: Reply,
+    execute: Effect.gen(function* () {
+      const languageModel = yield* models.languageModel(conversation);
+      const { content, finishReason, usage } =
+        yield* languageModel.generateText({
+          prompt: Prompt.fromMessages(messages),
+          toolkit,
+          disableToolCallResolution: true,
+          toolCallValidation: "deferred",
+        });
+
+      const finish = content.find((part) => part.type === "finish");
+      const cost = decodeCost(finish?.metadata["segno"]);
+
+      return {
+        prompt: Prompt.fromResponseParts(content),
+        finishReason,
+        model: conversation.model,
+        usage,
+        cost: cost._tag === "Some" ? cost.value.cost : null,
+      };
+    }).pipe(Effect.orDie),
+  });
+});
+
+/** The agent can react to an expected failure. A defect is a bug and fails the run. */
+const failureForAgent = (tool: Tool.Any | undefined, error: unknown) => {
+  if (AiError.isAiError(error)) return Effect.succeed(failure(error.message));
+  if (tool === undefined) return Effect.die(error);
+
+  const schema = tool.failureSchema as Schema.Codec<unknown>;
+
+  return Schema.encodeEffect(Schema.toCodecJson(schema))(error).pipe(
+    Effect.map((encoded) => failure(encoded)),
+    Effect.orDie,
+  );
+};
+
+const runTool = Effect.fn("Agent.runTool")(function* (
+  step: string,
+  call: Prompt.ToolCallPart,
+  toolkit: AgentTools,
+) {
+  yield* recordStart(step);
+
+  return yield* Activity.make({
+    name: step,
+    success: ToolOutput,
+    execute: toolkit.handle(call.name, call.params, call.id).pipe(
+      Effect.flatMap((results) => Stream.runCollect(results)),
+      Effect.flatMap((results) => {
+        const last = results.findLast(({ preliminary }) => !preliminary);
+        if (last === undefined)
+          return Effect.die(new Error(`"${call.name}" gave no result`));
+
+        return Effect.succeed({
+          isFailure: last.isFailure,
+          result: AiError.isAiError(last.result)
+            ? last.result.message
+            : (last.encodedResult as Schema.Json),
+        });
+      }),
+      Effect.catch((error) => failureForAgent(toolkit.tools[call.name], error)),
+    ),
+  });
+});
+
+const isReadonly = (tool: Tool.Any | undefined) =>
+  tool !== undefined && Context.get(tool.annotations, Tool.Readonly);
+
+/** The results have the order of the calls. */
+const runTools = Effect.fn("Agent.runTools")(function* (
+  turn: string,
+  calls: ReadonlyArray<Prompt.ToolCallPart>,
+  toolkit: AgentTools,
+) {
+  const canRunInParallel = calls
+    .filter(({ name }) => name !== ANSWER)
+    .every(({ name }) => isReadonly(toolkit.tools[name]));
+
+  return yield* Effect.forEach(
+    calls,
+    (call, index) =>
+      call.name === ANSWER
+        ? Effect.succeed(failure(ANSWER_REFUSED))
+        : runTool(`${turn}/tool/${index}`, call, toolkit),
+    { concurrency: canRunInParallel ? "unbounded" : 1 },
+  );
+});
+
+const userMessage = (text: string) =>
+  Prompt.userMessage({ content: [Prompt.textPart({ text })] });
+
+const toolMessage = (
+  calls: ReadonlyArray<Prompt.ToolCallPart>,
+  outputs: ReadonlyArray<ToolOutput>,
+) =>
+  Prompt.toolMessage({
+    content: outputs.map((output, index) => {
+      const { id, name } = calls[index]!;
+
+      return Prompt.toolResultPart({
+        id,
+        name,
+        ...output,
+        providerExecuted: false,
+      });
+    }),
+  });
+
+const toolCallsOf = (reply: Prompt.Prompt) =>
+  reply.content.flatMap((message) =>
+    message.role === "assistant"
+      ? message.content.filter((part) => part.type === "tool-call")
+      : [],
+  );
+
+function checkTools(tools: ReadonlyArray<Tool.Any>) {
+  for (const { name, needsApproval } of tools) {
+    if (RESERVED_NAMES.includes(name))
+      throw new Error(`Segno reserves the tool name "${name}"`);
+    if (needsApproval !== undefined && needsApproval !== false)
+      throw new Error(
+        `The tool "${name}" needs an approval, which agents do not support`,
+      );
+  }
+}
+
+export function make<
+  const Tools extends ReadonlyArray<Tool.Any>,
+  Answer extends Output,
+>(
+  agent: string,
+  definition: {
+    readonly instructions: string;
+    readonly tools: Tools;
+    readonly output: Answer;
+    /** For each `ask`. */
+    readonly maxTurns: number;
+  },
+) {
+  const { instructions, tools, output, maxTurns } = definition;
+  checkTools(tools);
+
+  const answerTool = Tool.make(ANSWER, {
+    description: "Ends your work and returns your result. Call it alone.",
+    parameters: output,
+  });
+  const decodeAnswer = Schema.decodeUnknownEffect(Schema.toCodecJson(output));
+
+  /** Begins an empty conversation. It sends nothing to the model. */
+  const start = Effect.fn("Agent.start")(function* (options: {
+    readonly model: string;
+    readonly thinking?: Thinking;
+    readonly promptCache?: PromptCache;
+  }): Effect.fn.Return<
+    Conversation<Answer["Type"]>,
+    never,
+    Models | ProcessWorker | ToolServices<Tools>
+  > {
+    const { model, thinking = "medium", promptCache = "short" } = options;
+    const services = yield* Effect.context<
+      Models | ProcessWorker | ToolServices<Tools>
+    >();
+
+    const toolkit = (yield* Toolkit.make(...tools)) as unknown as AgentTools;
+    const offered: Toolkit.WithHandler<{}> = {
+      tools: { ...toolkit.tools, [ANSWER]: answerTool },
+      handle: () => Effect.die(new Error("A request must not run a tool")),
+    };
+
+    const oneAsk = yield* Semaphore.make(1);
+    let messages: ReadonlyArray<Prompt.Message> = [
+      Prompt.systemMessage({ content: instructions }),
+    ];
+    let sessionId: string | undefined;
+
+    const answerOf = Effect.fn("Agent.ask")(function* (
+      name: string,
+      prompt: string,
+    ) {
+      const { executionId } = yield* WorkflowEngine.WorkflowInstance;
+      sessionId ??= createHash("sha256")
+        .update(`${executionId}/${agent}/${name}`)
+        .digest("hex")
+        .slice(0, 32);
+      const conversation = { model, thinking, promptCache, sessionId };
+
+      messages = [...messages, userMessage(prompt)];
+      let wasCutOff = false;
+
+      for (let turn = 1; turn <= maxTurns; turn++) {
+        const step = `agent/${agent}/${name}/${turn}`;
+        const reply = yield* sendRequest({
+          step: `${step}/request`,
+          conversation,
+          messages,
+          toolkit: offered,
+        });
+
+        if (reply.finishReason === "length") {
+          if (wasCutOff) return yield* new ReplyCutOff({ agent });
+
+          wasCutOff = true;
+          messages = [...messages, userMessage(CUT_OFF)];
+          continue;
+        }
+        wasCutOff = false;
+
+        const calls = toolCallsOf(reply.prompt);
+        const [first] = calls;
+        if (first === undefined) {
+          messages = [
+            ...messages,
+            ...reply.prompt.content,
+            userMessage(CONTINUE),
+          ];
+          continue;
+        }
+
+        if (calls.length === 1 && first.name === ANSWER) {
+          const answer = yield* Effect.result(decodeAnswer(first.params));
+          const result = Result.isSuccess(answer)
+            ? { isFailure: false, result: "Segno accepted the answer." }
+            : failure(answer.failure.message);
+
+          messages = [
+            ...messages,
+            ...reply.prompt.content,
+            toolMessage(calls, [result]),
+          ];
+          if (Result.isSuccess(answer)) return answer.success;
+          continue;
+        }
+
+        const outputs = yield* runTools(step, calls, toolkit);
+        messages = [
+          ...messages,
+          ...reply.prompt.content,
+          toolMessage(calls, outputs),
+        ];
+      }
+
+      return yield* new TooManyTurns({ agent, maxTurns });
+    });
+
+    return {
+      ask: ({ name, prompt }) =>
+        answerOf(name, prompt).pipe(Effect.provide(services), (effect) =>
+          oneAsk.withPermit(effect),
+        ),
+    };
+  });
+
+  return { start };
+}
