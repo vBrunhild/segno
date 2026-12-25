@@ -2,6 +2,7 @@
 import { Schema } from "effect";
 import { Workflow } from "effect/workflow";
 import { existsSync, readFileSync } from "node:fs";
+import { ProcessWorkerId } from "../process-worker-service.ts";
 
 const input = {
   log: Schema.String,
@@ -51,6 +52,13 @@ export const Progress = Workflow.make("Progress", {
 export const UseVm = Workflow.make("UseVm", {
   payload: input,
   success: Schema.Struct({ restarted: Schema.Boolean, output: Schema.String }),
+  idempotencyKey,
+});
+
+/** Asks for a model, but sends no request to it. */
+export const ShowModel = Workflow.make("ShowModel", {
+  payload: input,
+  success: Schema.Struct({ worker: ProcessWorkerId }),
   idempotencyKey,
 });
 

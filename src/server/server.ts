@@ -57,17 +57,20 @@ export const serverLayer = (
   processWorkerCommand: ReadonlyArray<string>,
 ) =>
   Layer.unwrap(
-    Effect.map(Settings, ({ token, databaseUrl, hostname, port, vms }) =>
-      processWorkersLayer({
-        command: processWorkerCommand,
-        databaseUrl,
-        vms,
-      }).pipe(
-        Layer.merge(vmCleanupLayer(vms.socket)),
-        Layer.provideMerge(apiLayer(registry, token)),
-        Layer.provide(BunServices.layer),
-        Layer.provide(PgClient.layer({ url: databaseUrl })),
-        Layer.provide(BunHttpServer.layer({ hostname, port })),
-      ),
+    Effect.map(
+      Settings,
+      ({ token, databaseUrl, hostname, port, vms, models }) =>
+        processWorkersLayer({
+          command: processWorkerCommand,
+          databaseUrl,
+          vms,
+          models,
+        }).pipe(
+          Layer.merge(vmCleanupLayer(vms.socket)),
+          Layer.provideMerge(apiLayer(registry, token)),
+          Layer.provide(BunServices.layer),
+          Layer.provide(PgClient.layer({ url: databaseUrl })),
+          Layer.provide(BunHttpServer.layer({ hostname, port })),
+        ),
     ),
   );

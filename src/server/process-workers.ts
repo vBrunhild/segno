@@ -10,6 +10,7 @@ import {
 } from "effect";
 import { ChildProcess } from "effect/process";
 import { SqlClient } from "effect/sql";
+import { modelEnvironment, type ModelSettings } from "../agent/settings.ts";
 import { RunId } from "../api.ts";
 import { selectRunsWithWork, selectSavedSteps } from "../engine.ts";
 import { EXIT_LOCKED } from "../process-worker.ts";
@@ -35,10 +36,11 @@ const decodeCrashes = Schema.decodeUnknownEffect(
 );
 
 export const processWorkersLayer = (options: {
-  /** A program that calls `runProcessWorker`. */
+  /** A program that calls `runProcessWorker`. Its paths are absolute. */
   readonly command: ReadonlyArray<string>;
   readonly databaseUrl: Redacted.Redacted;
   readonly vms: VmSettings;
+  readonly models: ModelSettings;
 }) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -57,6 +59,8 @@ export const processWorkersLayer = (options: {
           "unshare",
           [...NAMESPACE, ...options.command],
           {
+            // Bun loads the file `.env` of its working directory.
+            cwd: "/",
             // The worker does not get the token of the server.
             env: {
               PATH,
@@ -64,6 +68,7 @@ export const processWorkersLayer = (options: {
               SEGNO_RUN_ID: runId,
               SEGNO_DATABASE_URL: options.databaseUrl,
               ...vmEnvironment(options.vms),
+              ...modelEnvironment(options.models),
             },
             stdin: "ignore",
             stdout: "inherit",

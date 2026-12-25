@@ -15,8 +15,10 @@ import {
   type Workflow,
   WorkflowEngine,
 } from "effect/workflow";
+import type { Models } from "./agent/models.ts";
 import type { RunId } from "./api.ts";
 import { shardGroupOfRun } from "./engine.ts";
+import type { ProcessWorker } from "./process-worker-service.ts";
 import type { RunVms } from "./vm/run-vms.ts";
 
 export const approvalSignal = (name: string) =>
@@ -48,7 +50,11 @@ export type RunnableWorkflow = {
   readonly layer: Layer.Layer<
     never,
     never,
-    WorkflowEngine.WorkflowEngine | SqlClient.SqlClient | RunVms
+    | WorkflowEngine.WorkflowEngine
+    | SqlClient.SqlClient
+    | RunVms
+    | Models
+    | ProcessWorker
   >;
 
   /** Does nothing if the run already started. */
@@ -86,6 +92,8 @@ export function implementWorkflow<
     | WorkflowEngine.WorkflowInstance
     | SqlClient.SqlClient
     | RunVms
+    | Models
+    | ProcessWorker
     | Scope.Scope
   >,
 ): RunnableWorkflow {

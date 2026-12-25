@@ -3,12 +3,15 @@ import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
 import { Config, Effect, Layer, Schedule, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import type { Models } from "./agent/models.ts";
+import { radiusModelsLayer } from "./agent/radius-models.ts";
 import { RunId } from "./api.ts";
 import {
   messageStorageLayer,
   selectRunsWithWork,
   processWorkerEngineLayer,
 } from "./engine.ts";
+import { ProcessWorker, ProcessWorkerId } from "./process-worker-service.ts";
 import { RunVms } from "./vm/run-vms.ts";
 import { VmSettings } from "./vm/settings.ts";
 import type { RunnableWorkflow, RunOutcome } from "./workflow.ts";
@@ -100,8 +103,15 @@ const StoredRun = Schema.Struct({
 
 export function runProcessWorker(
   workflows: ReadonlyArray<RunnableWorkflow>,
-  storage: typeof messageStorageLayer = messageStorageLayer,
+  options: {
+    readonly storage?: typeof messageStorageLayer;
+    readonly models?: Layer.Layer<Models, Config.ConfigError>;
+  } = {},
 ): void {
+  const { storage = messageStorageLayer, models = radiusModelsLayer() } =
+    options;
+  const worker = { id: ProcessWorkerId.make(crypto.randomUUID()) };
+
   const work = Effect.fn("work")(function* (runId: RunId, vms: VmSettings) {
     const sql = yield* SqlClient.SqlClient;
     yield* holdLock(runId);
@@ -126,6 +136,8 @@ export function runProcessWorker(
         workflow.layer.pipe(
           Layer.provideMerge(processWorkerEngineLayer(runId, storage)),
           Layer.provide(RunVms.layer(runId, vms)),
+          Layer.provide(models),
+          Layer.provide(Layer.succeed(ProcessWorker, worker)),
           Layer.provide(BunServices.layer),
         ),
       ),

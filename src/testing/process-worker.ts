@@ -191,5 +191,5 @@ runProcessWorker(
 
     implementWorkflow(Fail, () => Effect.fail("the checks failed")),
   ],
-  observedStorageLayer,
+  { storage: observedStorageLayer },
 );

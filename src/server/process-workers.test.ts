@@ -1,12 +1,13 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { Effect, Layer, Redacted, References, Schedule } from "effect";
+import { Effect, Layer, Option, Redacted, References, Schedule } from "effect";
 import type { HttpClient } from "effect/http";
 import { SqlClient } from "effect/sql";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ModelSettings } from "../agent/settings.ts";
 import { RequestId, type Run, type RunId } from "../api.ts";
 import { makeRegistry, registerWorkflow } from "../registry.ts";
 import { connect } from "../testing/client.ts";
@@ -21,6 +22,7 @@ import {
   Fail,
   Progress,
   readLog,
+  ShowModel,
   type TestInput,
   UseVm,
 } from "../testing/workflows.ts";
@@ -34,6 +36,11 @@ const PROCESS_WORKER = [
   join(import.meta.dir, "../testing/process-worker.ts"),
 ];
 
+const MODELS_WORKER = [
+  process.execPath,
+  join(import.meta.dir, "../testing/models-worker.ts"),
+];
+
 const registry = makeRegistry({
   workflows: [
     registerWorkflow(Approve, "Waits for an approval"),
@@ -42,6 +49,7 @@ const registry = makeRegistry({
     registerWorkflow(Progress, "Crashes between saved steps"),
     registerWorkflow(Fail, "Fails"),
     registerWorkflow(UseVm, "Uses a VM"),
+    registerWorkflow(ShowModel, "Asks for a model"),
   ],
   rules: {},
 });
@@ -60,15 +68,26 @@ afterAll(async () => {
 /** Runs a test against a server that starts workers. */
 async function withProcessWorkers<A, E>(
   body: Effect.Effect<A, E, HttpClient.HttpClient | SqlClient.SqlClient>,
-  vms: VmSettings = { socket: "/nonexistent", images: {} },
+  options: {
+    readonly command?: ReadonlyArray<string>;
+    readonly vms?: VmSettings;
+    readonly models?: ModelSettings;
+  } = {},
 ): Promise<A> {
+  const {
+    command = PROCESS_WORKER,
+    vms = { socket: "/nonexistent", images: {} },
+    models = { radiusApiKey: Option.none() },
+  } = options;
+
   const { url } = await postgres.createDatabase();
   const databaseUrl = Redacted.make(url);
 
   const layer = processWorkersLayer({
-    command: PROCESS_WORKER,
+    command,
     databaseUrl,
     vms,
+    models,
   }).pipe(
     Layer.provideMerge(apiLayer(registry, Redacted.make(TOKEN))),
     Layer.provide(BunServices.layer),
@@ -427,11 +446,55 @@ test("the next worker starts the VM of a stopped worker again", async () => {
           vm: VmId.make(`${id}-main`),
         });
       }),
-      { socket: vmd.socket, images: { test: image } },
+      { vms: { socket: vmd.socket, images: { test: image } } },
     );
   } finally {
     vmd.close();
     program.kill("SIGKILL");
+    await rm(directory, { recursive: true });
+  }
+}, 20_000);
+
+test("a workflow can use the models and the ID of its worker", async () => {
+  const results = await withProcessWorkers(
+    Effect.gen(function* () {
+      const runs = [yield* submit("ShowModel"), yield* submit("ShowModel")];
+
+      return yield* Effect.forEach(runs, ({ id }) => waitFor(id, ...ended));
+    }),
+    {
+      command: MODELS_WORKER,
+      models: { radiusApiKey: Option.some(Redacted.make("key")) },
+    },
+  );
+
+  expect(results.map(({ status }) => status)).toEqual([
+    "succeeded",
+    "succeeded",
+  ]);
+  expect(results[0]?.result).not.toEqual(results[1]?.result);
+}, 20_000);
+
+test("a worker does not read the .env file of the server", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "server-"));
+  await writeFile(join(directory, ".env"), "SEGNO_RADIUS_API_KEY=key");
+  const previous = process.cwd();
+  process.chdir(directory);
+
+  try {
+    const run = await withProcessWorkers(
+      Effect.gen(function* () {
+        const { id } = yield* submit("ShowModel");
+
+        return yield* waitFor(id, ...ended);
+      }),
+      { command: MODELS_WORKER },
+    );
+
+    expect(run.status).toBe("failed");
+    expect(run.failure).toContain("SEGNO_RADIUS_API_KEY");
+  } finally {
+    process.chdir(previous);
     await rm(directory, { recursive: true });
   }
 }, 20_000);
