@@ -120,7 +120,6 @@ const isFailed = (event: RadiusEvent): event is typeof Failed.Type =>
 
 /** Radius needs these fields again when a part goes back in the next request. */
 const PartMetadata = Schema.Struct({
-  model: Schema.String,
   textSignature: Schema.optionalKey(Schema.String),
   thinkingSignature: Schema.optionalKey(Schema.String),
   redacted: Schema.optionalKey(Schema.Boolean),
@@ -135,7 +134,7 @@ const metadataOf = (part: Prompt.AssistantMessagePart) =>
 const failure = (reason: AiError.AiErrorReason) =>
   AiError.make({ module: "RadiusModels", method: "generateText", reason });
 
-const toPart = (event: BlockEvent, model: string): Response.PartEncoded => {
+const toPart = (event: BlockEvent): Response.PartEncoded => {
   switch (event.type) {
     case "text_end":
       return {
@@ -143,7 +142,6 @@ const toPart = (event: BlockEvent, model: string): Response.PartEncoded => {
         text: event.content,
         metadata: {
           radius: {
-            model,
             ...(event.contentSignature !== undefined && {
               textSignature: event.contentSignature,
             }),
@@ -156,7 +154,6 @@ const toPart = (event: BlockEvent, model: string): Response.PartEncoded => {
         text: event.content,
         metadata: {
           radius: {
-            model,
             ...(event.contentSignature !== undefined && {
               thinkingSignature: event.contentSignature,
             }),
@@ -176,7 +173,6 @@ const toPart = (event: BlockEvent, model: string): Response.PartEncoded => {
         params: argumentsError ?? event.toolCall.arguments,
         metadata: {
           radius: {
-            model,
             ...(thoughtSignature !== undefined && { thoughtSignature }),
             ...(namespace !== undefined && { namespace }),
           },
@@ -252,7 +248,7 @@ const toAssistantBlock = (part: Prompt.AssistantMessagePart) => {
 
 const toMessages = (
   message: Prompt.Message,
-  currentModel: string,
+  model: string,
 ): ReadonlyArray<object> => {
   switch (message.role) {
     case "system":
@@ -271,7 +267,6 @@ const toMessages = (
         },
       ];
     case "assistant": {
-      const metadata = message.content.map((part) => metadataOf(part));
       const hasCalls = message.content.some(({ type }) => type === "tool-call");
 
       return [
@@ -280,8 +275,8 @@ const toMessages = (
           content: message.content.map((part) => toAssistantBlock(part)),
           api: "pi-messages",
           provider: "radius",
-          // Radius removes the signatures if this is not the model that made them.
-          model: metadata.find(Predicate.isNotUndefined)?.model ?? currentModel,
+          // Radius removes the signatures if the request names another model.
+          model,
           usage: NO_USAGE,
           stopReason: hasCalls ? "toolUse" : "stop",
           timestamp: 0,
@@ -311,9 +306,8 @@ const toMessages = (
 };
 
 const toRequestBody = (
-  model: string,
   { prompt, tools }: LanguageModel.ProviderOptions,
-  { thinking, promptCache, sessionId }: ConversationOptions,
+  { model, thinking, promptCache, sessionId }: ConversationOptions,
 ) => ({
   model,
   context: {
@@ -449,7 +443,6 @@ const readEvents = (response: HttpClientResponse.HttpClientResponse) =>
 
 const readReply = Effect.fn("readReply")(function* (
   response: HttpClientResponse.HttpClientResponse,
-  model: string,
 ) {
   const events = yield* Stream.runCollect(readEvents(response));
 
@@ -471,7 +464,7 @@ const readReply = Effect.fn("readReply")(function* (
     .filter(isBlock)
     .toSorted((a, b) => a.contentIndex - b.contentIndex);
 
-  return [...blocks.map((block) => toPart(block, model)), toFinishPart(done)];
+  return [...blocks.map((block) => toPart(block)), toFinishPart(done)];
 });
 
 /** Each call of a model sends one HTTP request. The caller decides about a retry. */
@@ -481,55 +474,45 @@ export const radiusModelsLayer = ({
   Layer.effect(
     Models,
     Effect.gen(function* () {
-      const { agents, radiusApiKey } = yield* ModelSettings;
+      const { radiusApiKey } = yield* ModelSettings;
       const http = yield* HttpClient.HttpClient;
 
       return Models.of({
-        ofAgent: Effect.fn("RadiusModels.ofAgent")(function* (agent, options) {
-          const model = Object.hasOwn(agents, agent)
-            ? agents[agent]
-            : undefined;
-          if (model === undefined)
-            return yield* failure(
-              new AiError.InvalidRequestError({
-                description: `SEGNO_AGENT_MODELS has no model for the agent "${agent}"`,
-              }),
-            );
+        languageModel: Effect.fn("RadiusModels.languageModel")(
+          function* (options) {
+            if (Option.isNone(radiusApiKey))
+              return yield* failure(
+                new AiError.AuthenticationError({
+                  kind: "MissingKey",
+                  description: "SEGNO_RADIUS_API_KEY is not set",
+                }),
+              );
+            const key = radiusApiKey.value;
 
-          if (Option.isNone(radiusApiKey))
-            return yield* failure(
-              new AiError.AuthenticationError({
-                kind: "MissingKey",
-                description: "SEGNO_RADIUS_API_KEY is not set",
-              }),
-            );
-          const key = radiusApiKey.value;
+            return yield* LanguageModel.make({
+              generateText: Effect.fn("RadiusModels.generateText")(
+                function* (request) {
+                  const response = yield* HttpClientRequest.post(url).pipe(
+                    HttpClientRequest.bearerToken(Redacted.value(key)),
+                    HttpClientRequest.accept("text/event-stream"),
+                    HttpClientRequest.bodyJsonUnsafe(
+                      toRequestBody(request, options),
+                    ),
+                    (post) => http.execute(post),
+                    Effect.mapError((error) =>
+                      failure(reasonFromHttpError(error)),
+                    ),
+                  );
+                  if (response.status !== 200)
+                    return yield* failure(yield* reasonFromResponse(response));
 
-          const languageModel = yield* LanguageModel.make({
-            generateText: Effect.fn("RadiusModels.generateText")(
-              function* (request) {
-                const response = yield* HttpClientRequest.post(url).pipe(
-                  HttpClientRequest.bearerToken(Redacted.value(key)),
-                  HttpClientRequest.accept("text/event-stream"),
-                  HttpClientRequest.bodyJsonUnsafe(
-                    toRequestBody(model, request, options),
-                  ),
-                  (post) => http.execute(post),
-                  Effect.mapError((error) =>
-                    failure(reasonFromHttpError(error)),
-                  ),
-                );
-                if (response.status !== 200)
-                  return yield* failure(yield* reasonFromResponse(response));
-
-                return yield* readReply(response, model);
-              },
-            ),
-            streamText: () => Stream.die("Segno does not stream replies"),
-          });
-
-          return { model, languageModel };
-        }),
+                  return yield* readReply(response);
+                },
+              ),
+              streamText: () => Stream.die("Segno does not stream replies"),
+            });
+          },
+        ),
       });
     }),
   ).pipe(

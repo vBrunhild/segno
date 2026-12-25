@@ -19,11 +19,12 @@ const expectTrue = (condition: boolean, message: string) =>
 /** Throws if a reply is wrong. Sends two requests and returns their cost in dollars. */
 export const checkModelsContract = <E>(
   layer: Layer.Layer<Models, E>,
-  agent: string,
+  model: string,
 ) =>
   Effect.gen(function* () {
     const models = yield* Models;
-    const { languageModel } = yield* models.ofAgent(agent, {
+    const languageModel = yield* models.languageModel({
+      model,
       thinking: "low",
       promptCache: "short",
       sessionId: crypto.randomUUID(),

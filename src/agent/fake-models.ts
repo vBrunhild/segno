@@ -8,7 +8,6 @@ import {
 import { type ConversationOptions, Models } from "./models.ts";
 
 export interface FakeRequest extends ConversationOptions {
-  readonly agent: string;
   readonly prompt: Prompt.Prompt;
   readonly tools: ReadonlyArray<string>;
 }
@@ -21,12 +20,11 @@ export const makeFakeModels = (
   const requests: Array<FakeRequest> = [];
 
   const layer = Layer.succeed(Models, {
-    ofAgent: Effect.fn("FakeModels.ofAgent")(function* (agent, options) {
-      const languageModel = yield* LanguageModel.make({
+    languageModel: Effect.fn("FakeModels.languageModel")(function* (options) {
+      return yield* LanguageModel.make({
         generateText: ({ prompt, tools }) => {
           const request = {
             ...options,
-            agent,
             prompt,
             tools: tools.map(({ name }) => name),
           };
@@ -36,8 +34,6 @@ export const makeFakeModels = (
         },
         streamText: () => Stream.die("Segno does not stream replies"),
       });
-
-      return { model: `fake/${agent}`, languageModel };
     }),
   });
 

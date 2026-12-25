@@ -13,7 +13,7 @@ blocked_by:
 
 Build each workflow into a full bundle, save it under its hash, and continue each run on its bundle. See "Workflow versions" in `docs/design.md`.
 
-Decided: agent prompts and tools are part of the bundle. The model is a setting.
+Decided: agent prompts and tools are part of the bundle. The workflow names the model of each conversation, so the model is part of the bundle too.
 
 - [ ] Save the Bun version with each bundle, and show both versions on a run when the worker uses another one
 - [ ] Stop a run with a clear reason when its bundle cannot run

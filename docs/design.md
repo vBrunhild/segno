@@ -97,12 +97,12 @@ const FixIssue = Workflow.make("FixIssue", {
 
 const FixIssueLive = implementWorkflow(FixIssue, Effect.fn(function* (input) {
   const checkout = yield* Resource.acquire(Checkout, { repo: input.repo });
-  const fixer = yield* Fixer.start({ checkout });
+  const fixer = yield* Fixer.start({ checkout, model: "large-model" });
   const fix = yield* fixer.ask({ name: "fix", prompt: fixBrief(input) });
   yield* runChecks(checkout);
 
   const copy = yield* Resource.acquire(Checkout, { repo: input.repo, commit: fix.commit });
-  const reviewer = yield* Reviewer.start({ checkout: copy });
+  const reviewer = yield* Reviewer.start({ checkout: copy, model: "small-model" });
   yield* reviewer.ask({ name: "review", prompt: reviewBrief(fix) });
   yield* waitForApproval("open-pull-request");
   return yield* openPullRequest(checkout);
@@ -146,12 +146,11 @@ Segno also saves the version of Bun that built the bundle. If a worker runs the 
 
 These parts are not in the bundle:
 
-- The model of each agent. It is a setting, so the user can move a run away from a model that fails.
 - Secrets. The server gives them to the worker.
 - Bun itself. A bundle runs with the installed version.
 - External programs and systems, such as Git, container images and remote APIs. They can change during a run.
 
-A fix in a service does not reach unfinished runs. To use the fix, cancel the run and submit the task again.
+A fix in a service does not reach unfinished runs. The same is true for another choice of model. To use the change, cancel the run and submit the task again.
 
 ### Cost limit
 
@@ -187,7 +186,12 @@ const Fixer = Agent.make("fixer", {
   maxTurns: 80,
 });
 
-const fixer = yield* Fixer.start({ checkout, thinking: "high", promptCache: "short" });
+const fixer = yield* Fixer.start({
+  checkout,
+  model: "large-model",
+  thinking: "high",
+  promptCache: "short",
+});
 const fix = yield* fixer.ask({ name: "fix", prompt: fixBrief(input) });
 const rework = yield* fixer.ask({ name: "rework", prompt: reworkBrief(findings) });
 ```
@@ -195,7 +199,6 @@ const rework = yield* fixer.ask({ name: "rework", prompt: reworkBrief(findings) 
 - `start` begins an empty conversation. It sends nothing to the model.
 - `ask` adds a prompt to the conversation and returns the typed output. The next `ask` continues the same conversation.
 - A conversation answers one `ask` at a time. A second `ask` waits for the first one.
-- The model of each agent is a setting.
 
 Segno runs the agent loop itself with `effect/ai`. The loop runs in the worker.
 
@@ -206,7 +209,11 @@ The first version uses [Radius](https://radius.earendil.com/), a gateway to the 
 - Radius has its own protocol, `POST /v1/messages`, which streams the reply. Segno has a small client for it, and does not use the packages of Pi.
 - A reply counts only after its last event. If the stream ends early, the request failed.
 - The key is the setting `SEGNO_RADIUS_API_KEY`. The server gives it to the worker, and it never enters a VM.
-- Name a fixed model in the settings, not a virtual model of Radius. A virtual model can change to another model during a conversation.
+- Name a fixed model in the workflow, not a virtual model of Radius. A virtual model can change to another model during a conversation.
+
+### Model
+
+The workflow names the model when it starts a conversation, so one agent can use different models for different tasks. `model` has no default. The model stays the same for the whole conversation.
 
 ### Thinking level
 

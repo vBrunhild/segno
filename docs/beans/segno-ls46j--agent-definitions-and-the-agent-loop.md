@@ -24,7 +24,7 @@ An earlier version of the loop is in the history: `jj file show -r 950bfa9d spik
 - [ ] A new worker continues as described in "After a crash". A test kills the worker at each of these points
 - [ ] `bash` follows the section "`bash`", with the real guest program in a test
 - [ ] If the VM stops while the worker lives, the worker exits, and the run continues in a new worker
-- [ ] A setting names the model of each agent
+- [ ] A workflow names the model of each conversation. There is no default
 - [ ] Requests go to Radius, as described in "Model providers"
 - [ ] A workflow chooses the thinking level of each conversation. The default is `medium`
 - [ ] A workflow chooses the prompt cache of each conversation. The default is `short`. A reply saves the tokens read from the cache and written to it

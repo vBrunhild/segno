@@ -43,10 +43,7 @@ beforeEach(() => {
 });
 afterEach(() => radius.close());
 
-const settings = {
-  SEGNO_RADIUS_API_KEY: "secret-key",
-  SEGNO_AGENT_MODELS: JSON.stringify({ worker: "model-a" }),
-};
+const settings = { SEGNO_RADIUS_API_KEY: "secret-key" };
 
 const layerWith = (env: Record<string, string>, url = radius.url) =>
   radiusModelsLayer({ url }).pipe(
@@ -54,14 +51,12 @@ const layerWith = (env: Record<string, string>, url = radius.url) =>
   );
 
 interface AskOptions extends Partial<ConversationOptions> {
-  readonly agent?: string;
   readonly prompt?: Prompt.Prompt;
   readonly env?: Record<string, string>;
   readonly url?: string;
 }
 
 const ask = ({
-  agent = "worker",
   prompt = question,
   env = settings,
   url,
@@ -69,7 +64,8 @@ const ask = ({
 }: AskOptions = {}) =>
   Effect.gen(function* () {
     const models = yield* Models;
-    const { languageModel } = yield* models.ofAgent(agent, {
+    const languageModel = yield* models.languageModel({
+      model: "model-a",
       thinking: "medium",
       promptCache: "short",
       sessionId: "session-1",
@@ -101,13 +97,17 @@ describe("a request to Radius", () => {
   test("has the key, the model, the options, the instructions and the tools", async () => {
     radius.nextAnswers.push(eventStream([textEnd, done]));
 
-    await reply({ promptCache: "long", sessionId: "session-2" });
+    await reply({
+      model: "model-b",
+      promptCache: "long",
+      sessionId: "session-2",
+    });
 
     const [request] = radius.requests;
     if (request === undefined) throw new Error("Radius received no request");
 
     expect(request.headers.get("authorization")).toBe("Bearer secret-key");
-    expect(request.body.model).toBe("model-a");
+    expect(request.body.model).toBe("model-b");
     expect(request.body.options).toEqual({
       reasoning: "medium",
       cacheRetention: "long",
@@ -183,16 +183,9 @@ describe("a request to Radius", () => {
         }),
       ]),
     );
-    await reply({
-      prompt,
-      env: {
-        ...settings,
-        SEGNO_AGENT_MODELS: JSON.stringify({ worker: "model-b" }),
-      },
-    });
+    await reply({ prompt });
 
     const body = radius.requests[1]?.body;
-    expect(body.model).toBe("model-b");
     expect(body.context.messages.slice(2)).toMatchObject([
       {
         role: "assistant",
@@ -344,18 +337,8 @@ describe("a failed request to Radius", () => {
     expect((await failureOf()).isRetryable).toBe(true);
   });
 
-  test("names the agent and the setting if the agent has no model", async () => {
-    const error = await failureOf({ agent: "reviewer" });
-
-    expect(error.reason._tag).toBe("InvalidRequestError");
-    expect(error.message).toContain("reviewer");
-    expect(error.message).toContain("SEGNO_AGENT_MODELS");
-  });
-
   test("names the setting if there is no key", async () => {
-    const { reason } = await failureOf({
-      env: { SEGNO_AGENT_MODELS: settings.SEGNO_AGENT_MODELS },
-    });
+    const { reason } = await failureOf({ env: {} });
 
     expect(reason).toMatchObject({
       _tag: "AuthenticationError",
@@ -373,7 +356,7 @@ describe("the contract of the models", () => {
     );
 
     const cost = await Effect.runPromise(
-      checkModelsContract(layerWith(settings), "worker"),
+      checkModelsContract(layerWith(settings), "model-a"),
     );
 
     expect(cost).toBeCloseTo(0.6);
@@ -391,12 +374,12 @@ describe("the contract of the models", () => {
       ),
     );
 
-    const cost = await Effect.runPromise(checkModelsContract(layer, "worker"));
+    const cost = await Effect.runPromise(checkModelsContract(layer, "model-a"));
 
     expect(cost).toBeCloseTo(0.6);
     expect(requests).toMatchObject([
-      { agent: "worker", thinking: "low", tools: ["echo"] },
-      { agent: "worker", thinking: "low", tools: ["echo"] },
+      { model: "model-a", thinking: "low", tools: ["echo"] },
+      { model: "model-a", thinking: "low", tools: ["echo"] },
     ]);
   });
 });
