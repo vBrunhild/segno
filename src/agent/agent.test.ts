@@ -1,14 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
+  Clock,
   type Config,
   ConfigProvider,
   Deferred,
+  Duration,
   Effect,
+  Fiber,
   Layer,
   Option,
   Schema,
 } from "effect";
-import { type Prompt, Tool, Toolkit } from "effect/ai";
+import { AiError, type Prompt, Tool, Toolkit } from "effect/ai";
+import { TestClock } from "effect/testing";
 import { DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
 import { eventStream, startFakeRadius, usage } from "../testing/radius.ts";
@@ -359,6 +363,160 @@ function askOnceError(): Body {
   }).pipe(Effect.orDie);
 }
 
+describe("failed requests", () => {
+  const failed = (reason: AiError.AiErrorReason) =>
+    Effect.fail(AiError.make({ module: "Test", method: "ask", reason }));
+  const overloaded = failed(
+    new AiError.InternalProviderError({ description: "overloaded" }),
+  );
+  const refused = failed(
+    new AiError.ContentPolicyError({ description: "blocked" }),
+  );
+  const answered = Effect.succeed(fakeReply({ calls: [answer(1)] }));
+
+  type Send = ReturnType<Parameters<typeof makeFakeModels>[0]>;
+
+  /** Records the second of each send. The last send repeats. */
+  const timed = (...sends: ReadonlyArray<Send>) => {
+    const seconds: Array<number> = [];
+    const models = makeFakeModels(() =>
+      Effect.gen(function* () {
+        seconds.push((yield* Clock.currentTimeMillis) / 1000);
+        return yield* sends[seconds.length - 1] ?? sends.at(-1)!;
+      }),
+    );
+    return { ...models, seconds };
+  };
+
+  /** Moves the clock until the run ends. */
+  const runInTestTime = (
+    models: Layer.Layer<Models, Config.ConfigError>,
+    body: Body,
+  ) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const running = yield* Run.execute({ id: "run-1" }).pipe(
+          Effect.provide(environment(models, body)),
+          Effect.forkChild,
+        );
+        while (running.pollUnsafe() === undefined)
+          yield* TestClock.adjust("1 second");
+
+        return yield* Fiber.join(running);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+  const waitsOf = (seconds: ReadonlyArray<number>) =>
+    seconds.slice(1).map((second, index) => second - seconds[index]!);
+
+  test("an answer after four failed sends counts", async () => {
+    const limited = failed(new AiError.RateLimitError({}));
+    const models = timed(limited, limited, limited, limited, answered);
+
+    expect(await runInTestTime(models.layer, askOnce)).toEqual({ count: 1 });
+    expect(waitsOf(models.seconds)).toEqual([1, 2, 4, 8]);
+  });
+
+  test("the fifth failed send is the last one", async () => {
+    const models = timed(overloaded);
+
+    expect(await runInTestTime(models.layer, askOnceError())).toBe(
+      "ModelFailed",
+    );
+    expect(waitsOf(models.seconds)).toEqual([1, 2, 4, 8]);
+  });
+
+  test("a request without an end is sent again after 10 minutes", async () => {
+    let interrupted = 0;
+    const endless = Effect.never.pipe(
+      Effect.onInterrupt(() => Effect.sync(() => interrupted++)),
+    );
+    const models = timed(endless);
+
+    expect(await runInTestTime(models.layer, askOnceError())).toBe(
+      "ModelFailed",
+    );
+    expect(waitsOf(models.seconds)).toEqual([601, 602, 604, 608]);
+    expect(interrupted).toBe(5);
+  });
+
+  test("a longer wait that the provider asks for counts", async () => {
+    const retryAfter = Duration.seconds(30);
+    const models = timed(
+      failed(new AiError.RateLimitError({ retryAfter })),
+      answered,
+    );
+
+    await runInTestTime(models.layer, askOnce);
+
+    expect(waitsOf(models.seconds)).toEqual([30]);
+  });
+
+  test("an error that cannot go away is not sent again", async () => {
+    const reasons = [
+      new AiError.AuthenticationError({ kind: "InvalidKey" }),
+      new AiError.InvalidRequestError({ description: "bad" }),
+    ];
+
+    for (const reason of reasons) {
+      const models = timed(failed(reason));
+
+      expect(await runInTestTime(models.layer, askOnceError())).toBe(
+        "ModelFailed",
+      );
+      expect(models.seconds).toHaveLength(1);
+    }
+  });
+
+  test("a content filter refuses the reply, and no call runs", async () => {
+    const filtered = Effect.succeed(
+      fakeReply({ calls: [lookAt("a")], finishReason: "content-filter" }),
+    );
+
+    for (const send of [refused, filtered]) {
+      const looks: Array<string> = [];
+      const models = timed(send);
+
+      const error = await run(models.layer, askOnceError(), {
+        look: (at) => Effect.sync(() => `${looks.push(at)}`),
+      });
+
+      expect(error).toBe("ReplyRefused");
+      expect(models.seconds).toHaveLength(1);
+      expect(looks).toEqual([]);
+    }
+  });
+
+  test("a resumed run keeps the error, and the conversation continues", async () => {
+    const invalid = failed(
+      new AiError.InvalidRequestError({ description: "bad" }),
+    );
+    const models = timed(invalid, answered);
+    const errors: Array<Agent.AskError> = [];
+    const body: Body = Effect.gen(function* () {
+      const conversation = yield* start;
+      const error = yield* conversation
+        .ask({ name: "first", prompt: "One" })
+        .pipe(Effect.flip);
+      errors.push(error);
+
+      yield* DurableDeferred.await(gate);
+      return yield* conversation.ask({ name: "second", prompt: "Two" });
+    }).pipe(Effect.orDie);
+
+    expect(await runThroughGate(models.layer, body)).toEqual({ count: 1 });
+
+    expect(errors).toHaveLength(2);
+    expect(errors[1]).toEqual(errors[0]!);
+    expect(errors[0]).toMatchObject({
+      agent: "helper",
+      reason: expect.stringContaining("bad"),
+    });
+    expect(models.requests).toHaveLength(2);
+    expect(rolesOf(models.requests[1])).toEqual(["system", "user", "user"]);
+  });
+});
+
 describe("tools", () => {
   test("read-only tools run in parallel, with results in call order", async () => {
     const models = scripted(
@@ -456,22 +614,15 @@ describe("tools", () => {
   });
 });
 
-test("a resumed run repeats no saved request or tool", async () => {
-  const gate = DurableDeferred.make("gate");
-  const looks: Array<string> = [];
-  const models = scripted(
-    { calls: [lookAt("a")] },
-    { calls: [answer(1)] },
-    { calls: [answer(2)] },
-  );
-  const body: Body = Effect.gen(function* () {
-    const conversation = yield* start;
-    yield* conversation.ask({ name: "first", prompt: "One" });
-    yield* DurableDeferred.await(gate);
-    return yield* conversation.ask({ name: "second", prompt: "Two" });
-  }).pipe(Effect.orDie);
+const gate = DurableDeferred.make("gate");
 
-  const result = await Effect.runPromise(
+/** Opens the gate after the run suspended. */
+function runThroughGate(
+  models: Layer.Layer<Models, Config.ConfigError>,
+  body: Body,
+  handlers?: Handlers,
+) {
+  return Effect.runPromise(
     Effect.gen(function* () {
       const executionId = yield* Run.execute(
         { id: "run-1" },
@@ -492,14 +643,29 @@ test("a resumed run repeats no saved request or tool", async () => {
 
       return yield* Run.execute({ id: "run-1" });
     }).pipe(
-      Effect.provide(
-        environment(models.layer, body, {
-          look: (at) => Effect.sync(() => `${looks.push(at)}`),
-        }),
-      ),
+      Effect.provide(environment(models, body, handlers)),
       Effect.timeout("4 seconds"),
     ),
   );
+}
+
+test("a resumed run repeats no saved request or tool", async () => {
+  const looks: Array<string> = [];
+  const models = scripted(
+    { calls: [lookAt("a")] },
+    { calls: [answer(1)] },
+    { calls: [answer(2)] },
+  );
+  const body: Body = Effect.gen(function* () {
+    const conversation = yield* start;
+    yield* conversation.ask({ name: "first", prompt: "One" });
+    yield* DurableDeferred.await(gate);
+    return yield* conversation.ask({ name: "second", prompt: "Two" });
+  }).pipe(Effect.orDie);
+
+  const result = await runThroughGate(models.layer, body, {
+    look: (at) => Effect.sync(() => `${looks.push(at)}`),
+  });
 
   expect(result).toEqual({ count: 2 });
   expect(looks).toEqual(["a"]);

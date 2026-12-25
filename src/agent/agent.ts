@@ -1,5 +1,13 @@
 /** Agents that work in turns until they answer. Each model reply and tool result is a step. */
-import { Context, Effect, Result, Schema, Semaphore, Stream } from "effect";
+import {
+  Context,
+  Duration,
+  Effect,
+  Result,
+  Schema,
+  Semaphore,
+  Stream,
+} from "effect";
 import { AiError, Prompt, Response, Tool, Toolkit } from "effect/ai";
 import { Activity, WorkflowEngine } from "effect/workflow";
 import { createHash } from "node:crypto";
@@ -22,11 +30,34 @@ export class ReplyCutOff extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ReplyCutOff", { agent: Schema.String }) {}
 
-export const AskError = Schema.Union([TooManyTurns, ReplyCutOff]);
+/** The request failed, and a retry did not help or cannot help. */
+export class ModelFailed extends Schema.TaggedError<
+  ModelFailed,
+  { readonly brand: unique symbol }
+>()("ModelFailed", { agent: Schema.String, reason: Schema.String }) {}
+
+/** The provider blocked the reply with a content filter. */
+export class ReplyRefused extends Schema.TaggedError<
+  ReplyRefused,
+  { readonly brand: unique symbol }
+>()("ReplyRefused", { agent: Schema.String }) {}
+
+const RequestError = Schema.Union([ModelFailed, ReplyRefused]);
+
+export const AskError = Schema.Union([
+  ModelFailed,
+  ReplyRefused,
+  ReplyCutOff,
+  TooManyTurns,
+]);
 export type AskError = typeof AskError.Type;
 
 const ANSWER = "answer";
 const RESERVED_NAMES = [ANSWER, "bash"];
+
+const REPLY_LIMIT = Duration.minutes(10);
+/** Before the second send and each later one. */
+const RETRY_WAITS = [1, 2, 4, 8].map((seconds) => Duration.seconds(seconds));
 
 const CONTINUE = "Continue, or call the tool `answer` with your result.";
 const CUT_OFF =
@@ -106,19 +137,53 @@ const recordStart = Effect.fn("Agent.recordStart")(function* (step: string) {
   });
 });
 
+const noReplyInTime = Effect.fail(
+  AiError.make({
+    module: "Agent",
+    method: "ask",
+    reason: new AiError.InternalProviderError({
+      description: `No complete reply after ${Duration.format(REPLY_LIMIT)}`,
+    }),
+  }),
+);
+
+const withRetries = Effect.fn("Agent.withRetries")(function* <A, R>(
+  send: Effect.Effect<A, AiError.AiError, R>,
+) {
+  const sendInTime = send.pipe(
+    Effect.timeoutOrElse({
+      duration: REPLY_LIMIT,
+      orElse: () => noReplyInTime,
+    }),
+  );
+
+  for (const wait of RETRY_WAITS) {
+    const reply = yield* Effect.result(sendInTime);
+    if (Result.isSuccess(reply)) return reply.success;
+
+    const { isRetryable, retryAfter = Duration.zero } = reply.failure;
+    if (!isRetryable) return yield* reply.failure;
+    yield* Effect.sleep(Duration.max(wait, retryAfter));
+  }
+
+  return yield* sendInTime;
+});
+
 const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
+  readonly agent: string;
   readonly step: string;
   readonly conversation: ConversationOptions;
   readonly messages: ReadonlyArray<Prompt.Message>;
   readonly toolkit: Toolkit.WithHandler<{}>;
 }) {
-  const { step, conversation, messages, toolkit } = options;
+  const { agent, step, conversation, messages, toolkit } = options;
   const models = yield* Models;
   yield* recordStart(step);
 
   return yield* Activity.make({
     name: step,
     success: Reply,
+    error: RequestError,
     execute: Effect.gen(function* () {
       const languageModel = yield* models.languageModel(conversation);
       const { content, finishReason, usage } =
@@ -139,7 +204,14 @@ const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
         usage,
         cost: cost._tag === "Some" ? cost.value.cost : null,
       };
-    }).pipe(Effect.orDie),
+    }).pipe(
+      withRetries,
+      Effect.mapError((error) =>
+        error.reason._tag === "ContentPolicyError"
+          ? new ReplyRefused({ agent })
+          : new ModelFailed({ agent, reason: error.message }),
+      ),
+    ),
   });
 });
 
@@ -312,11 +384,15 @@ export function make<
       for (let turn = 1; turn <= maxTurns; turn++) {
         const step = `agent/${agent}/${name}/${turn}`;
         const reply = yield* sendRequest({
+          agent,
           step: `${step}/request`,
           conversation,
           messages,
           toolkit: offered,
         });
+
+        if (reply.finishReason === "content-filter")
+          return yield* new ReplyRefused({ agent });
 
         if (reply.finishReason === "length") {
           if (wasCutOff) return yield* new ReplyCutOff({ agent });
