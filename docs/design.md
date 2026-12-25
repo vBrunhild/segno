@@ -300,7 +300,8 @@ An agent with a checkout gets the tool `bash`. An agent without a checkout has o
 - The agent gets the exit code and the last 30,000 characters of the output. If the start is missing, the result says how much. The agent can write a long output to a file and search in it.
 - Segno runs `sync` in the VM before it saves the result.
 - An exit code other than 0 is a normal result, not an error of the workflow.
-- If the VM does not answer 30 seconds after the time limit of the command, Segno treats the VM as stopped, and the worker exits.
+- If the connection to the VM breaks, or the VM is silent for 30 seconds, or a command has no result 30 seconds after its time limit, Segno treats the VM as stopped, and the worker exits.
+- If the command cannot start, for example because the directory is gone, the agent gets the reason.
 - There is no tool for background commands. A command can start a program in the background, but the program ends with the VM. The first `bash` result after a restart of the VM says that background programs are gone.
 
 ### Access

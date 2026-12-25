@@ -52,5 +52,16 @@ export const startVm = Effect.fn("startVm")(function* (options: {
     }),
   );
 
-  return { guest, restarted, stopped };
+  let isNoticeDue = restarted;
+  /** True once after a restart, so that one command result can report it. */
+  const takeRestartNotice = Effect.sync(() => {
+    const isDue = isNoticeDue;
+    isNoticeDue = false;
+
+    return isDue;
+  });
+
+  return { guest, restarted, stopped, takeRestartNotice };
 }, closeOnFailure);
+
+export type Vm = Effect.Success<ReturnType<typeof startVm>>;

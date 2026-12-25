@@ -68,6 +68,14 @@ export const LoseVm = Workflow.make("LoseVm", {
   idempotencyKey,
 });
 
+/** Its agent runs one command that has no end, then answers with the result. */
+export const UseBash = Workflow.make("UseBash", {
+  payload: input,
+  success: Schema.Struct({ isFailure: Schema.Boolean, result: Schema.String }),
+  error: AskError,
+  idempotencyKey,
+});
+
 /** Its agent calls `read`, `send` and `put`, then answers with the result of `send`. */
 export const UseAgent = Workflow.make("UseAgent", {
   payload: input,

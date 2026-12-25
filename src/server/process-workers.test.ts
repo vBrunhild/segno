@@ -22,6 +22,7 @@ import {
   Crash,
   Fail,
   LoseVm,
+  UseBash,
   Progress,
   readLog,
   ShowModel,
@@ -55,6 +56,7 @@ const registry = makeRegistry({
     registerWorkflow(Fail, "Fails"),
     registerWorkflow(UseVm, "Uses a VM"),
     registerWorkflow(LoseVm, "Loses its VM"),
+    registerWorkflow(UseBash, "Runs a command of an agent"),
     registerWorkflow(UseAgent, "Asks an agent"),
     registerWorkflow(ShowModel, "Asks for a model"),
   ],
@@ -498,6 +500,42 @@ test(
           result: { restarted: true },
         });
         expect(count(readLog(log), "worker")).toBe(2);
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "a command that ran in a lost VM does not run again",
+  () =>
+    withVms((vmd) =>
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("UseBash");
+        yield* Effect.sync(() => readLog(log)).pipe(
+          Effect.repeat({
+            until: (lines) => lines.includes("ran bash"),
+            schedule: Schedule.spaced("20 millis"),
+          }),
+        );
+
+        const stopVm = vmd.running.get(`${id}-main`);
+        expect(stopVm).toBeDefined();
+        stopVm?.();
+
+        expect(yield* waitFor(id, ...ended)).toMatchObject({
+          status: "succeeded",
+          result: {
+            isFailure: true,
+            result: [
+              "This tool was interrupted and may have run. Check its effect before you call it again.",
+              "The VM restarted. Programs that ran in the background are gone.",
+            ].join("\n\n"),
+          },
+        });
+
+        const lines = readLog(log);
+        expect(count(lines, "worker")).toBe(2);
+        expect(count(lines, "ran bash")).toBe(1);
       }),
     ),
   20_000,

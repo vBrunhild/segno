@@ -73,6 +73,14 @@ test("a second start uses the disks of the first one", async () => {
   expect(restarted).toBe(true);
 });
 
+test("the notice of a restart is given once", async () => {
+  await run(start());
+  const vm = await run(start());
+
+  expect(await run(vm.takeRestartNotice)).toBe(true);
+  expect(await run(vm.takeRestartNotice)).toBe(false);
+});
+
 test("an interrupted start closes the connection", async () => {
   vmd.nextAnswers.push("silence");
 

@@ -21,6 +21,7 @@ import {
   readLog,
   TestInput,
   UseAgent,
+  UseBash,
   UseVm,
 } from "./workflows.ts";
 
@@ -56,10 +57,51 @@ const sender = Agent.make("sender", {
   maxTurns: 2,
 });
 
-const resultOfSend = (prompt: Prompt.Prompt) =>
+const resultOf = (tool: string, prompt: Prompt.Prompt) =>
   prompt.content
     .flatMap((message) => (message.role === "tool" ? message.content : []))
-    .find((part) => part.type === "tool-result" && part.name === "send");
+    .find(
+      (part): part is Prompt.ToolResultPart =>
+        part.type === "tool-result" && part.name === tool,
+    );
+
+const coder = Agent.make("coder", {
+  instructions: "Run a command.",
+  tools: [],
+  output: UseBash.successSchema,
+  maxTurns: 2,
+});
+
+const useBash = ({ log }: TestInput) => {
+  const models = makeFakeModels(({ prompt }) => {
+    const ran = resultOf("bash", prompt);
+    const call =
+      ran === undefined
+        ? {
+            name: "bash",
+            params: { command: `echo "ran bash" >> '${log}'; sleep 60` },
+          }
+        : {
+            name: "answer",
+            params: { isFailure: ran.isFailure, result: ran.result },
+          };
+
+    return Effect.succeed(fakeReply({ calls: [call] }));
+  });
+
+  return Effect.gen(function* () {
+    const vms = yield* RunVms;
+    const vm = yield* vms
+      .start({ name: "main", image: "test" })
+      .pipe(Effect.orDie);
+    const conversation = yield* coder.start({
+      model: "model-a",
+      checkout: { vm, directory: "/" },
+    });
+
+    return yield* conversation.ask({ name: "work", prompt: "Begin." });
+  }).pipe(Effect.scoped, Effect.provide(models.layer));
+};
 
 const useAgent = ({ log, crash }: TestInput) => {
   const reach = (point: TestInput["crash"], line: string) =>
@@ -73,7 +115,7 @@ const useAgent = ({ log, crash }: TestInput) => {
 
   const models = makeFakeModels(({ prompt, sessionId }) =>
     Effect.gen(function* () {
-      const sent = resultOfSend(prompt);
+      const sent = resultOf("send", prompt);
       yield* reach(
         "request",
         `request ${sent === undefined ? 1 : 2} ${sessionId}`,
@@ -88,7 +130,7 @@ const useAgent = ({ log, crash }: TestInput) => {
           cost: 0.25,
         });
 
-      const { isFailure, result } = sent as Prompt.ToolResultPart;
+      const { isFailure, result } = sent;
       return fakeReply({
         calls: [{ name: "answer", params: { isFailure, result } }],
         cost: 0.5,
@@ -291,6 +333,8 @@ runProcessWorker(
     ),
 
     implementWorkflow(UseAgent, useAgent),
+
+    implementWorkflow(UseBash, useBash),
 
     implementWorkflow(Fail, () => Effect.fail("the checks failed")),
   ],

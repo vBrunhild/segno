@@ -1,11 +1,11 @@
 ---
 # segno-ls46j
 title: Agent definitions, the agent loop and bash
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-12-22T21:04:24Z
-updated_at: 2026-12-25T03:18:04Z
+updated_at: 2026-12-25T16:21:27Z
 parent: segno-3kyrb
 ---
 
@@ -15,22 +15,22 @@ An earlier version of the loop is in the history: `jj file show -r 950bfa9d spik
 
 ## Requirements
 
-- [ ] An agent definition has instructions, tools, a typed output and a turn limit
-- [ ] A conversation continues with each `ask`, and answers one `ask` at a time
-- [ ] The loop ends only with a valid `answer`, and follows the table of replies in "The loop"
-- [ ] Read-only tools of one reply run in parallel. The results stay in the order of the calls
-- [ ] `ask` fails with the typed errors in "Failures of an agent", and retries a request as described there
-- [ ] Each step saves the data in "What a step saves". Prices are not part of this task
-- [ ] A new worker continues as described in "After a crash". A test kills the worker at each of these points
-- [ ] `bash` follows the section "`bash`", with the real guest program in a test
-- [ ] If the VM stops while the worker lives, the worker exits, and the run continues in a new worker
-- [ ] A workflow names the model of each conversation. There is no default
-- [ ] Requests go to Radius, as described in "Model providers"
-- [ ] A workflow chooses the thinking level of each conversation. The default is `medium`
-- [ ] A workflow chooses the prompt cache of each conversation. The default is `short`. A reply saves the tokens read from the cache and written to it
-- [ ] A model request and a VM that does not answer have the time limits in the design
-- [ ] A fake model makes agents testable without a network
-- [ ] One request to Radius works. The owner starts this test, because it costs money
+- [x] An agent definition has instructions, tools, a typed output and a turn limit
+- [x] A conversation continues with each `ask`, and answers one `ask` at a time
+- [x] The loop ends only with a valid `answer`, and follows the table of replies in "The loop"
+- [x] Read-only tools of one reply run in parallel. The results stay in the order of the calls
+- [x] `ask` fails with the typed errors in "Failures of an agent", and retries a request as described there
+- [x] Each step saves the data in "What a step saves". Prices are not part of this task
+- [x] A new worker continues as described in "After a crash". A test kills the worker at each of these points
+- [x] `bash` follows the section "`bash`", with the real guest program in a test
+- [x] If the VM stops while the worker lives, the worker exits, and the run continues in a new worker
+- [x] A workflow names the model of each conversation. There is no default
+- [x] Requests go to Radius, as described in "Model providers"
+- [x] A workflow chooses the thinking level of each conversation. The default is `medium`
+- [x] A workflow chooses the prompt cache of each conversation. The default is `short`. A reply saves the tokens read from the cache and written to it
+- [x] A model request and a VM that does not answer have the time limits in the design
+- [x] A fake model makes agents testable without a network
+- [x] One request to Radius works. The owner starts this test, because it costs money
 
 ## Limits of this task
 

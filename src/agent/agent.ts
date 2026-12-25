@@ -12,6 +12,7 @@ import { AiError, Prompt, Response, Tool, Toolkit } from "effect/ai";
 import { Activity, WorkflowEngine } from "effect/workflow";
 import { createHash } from "node:crypto";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
+import { BASH, bashFor, type Checkout, withRestartNote } from "./bash.ts";
 import {
   type ConversationOptions,
   Models,
@@ -53,7 +54,7 @@ export const AskError = Schema.Union([
 export type AskError = typeof AskError.Type;
 
 const ANSWER = "answer";
-const RESERVED_NAMES = [ANSWER, "bash"];
+const RESERVED_NAMES = [ANSWER, BASH];
 
 const REPLY_LIMIT = Duration.minutes(10);
 /** Before the second send and each later one. */
@@ -107,6 +108,12 @@ interface AgentTools {
     AiError.AiError
   >;
 }
+
+const withBash = (own: AgentTools, bash: AgentTools): AgentTools => ({
+  tools: { ...own.tools, ...bash.tools },
+  handle: (name, params, callId) =>
+    (name === BASH ? bash : own).handle(name, params, callId),
+});
 
 type ToolServices<Tools extends ReadonlyArray<Tool.Any>> =
   | Tool.HandlersFor<Toolkit.ToolsByName<Tools>>
@@ -246,6 +253,7 @@ const runTool = Effect.fn("Agent.runTool")(function* (
   step: string,
   call: Prompt.ToolCallPart,
   toolkit: AgentTools,
+  checkout: Checkout | undefined,
 ) {
   const tool = toolkit.tools[call.name];
   const { id } = yield* ProcessWorker;
@@ -271,10 +279,18 @@ const runTool = Effect.fn("Agent.runTool")(function* (
     Effect.catch((error) => failureForAgent(tool, error)),
   );
 
+  const output = mayHaveRun ? Effect.succeed(failure(INTERRUPTED)) : handle;
+
   return yield* Activity.make({
     name: step,
     success: ToolOutput,
-    execute: mayHaveRun ? Effect.succeed(failure(INTERRUPTED)) : handle,
+    execute: Effect.gen(function* () {
+      const { isFailure, result } = yield* output;
+      if (checkout === undefined || call.name !== BASH)
+        return { isFailure, result };
+
+      return { isFailure, result: yield* withRestartNote(checkout.vm, result) };
+    }),
   });
 });
 
@@ -283,6 +299,7 @@ const runTools = Effect.fn("Agent.runTools")(function* (
   turn: string,
   calls: ReadonlyArray<Prompt.ToolCallPart>,
   toolkit: AgentTools,
+  checkout: Checkout | undefined,
 ) {
   const canRunInParallel = calls
     .filter(({ name }) => name !== ANSWER)
@@ -293,7 +310,7 @@ const runTools = Effect.fn("Agent.runTools")(function* (
     (call, index) =>
       call.name === ANSWER
         ? Effect.succeed(failure(ANSWER_REFUSED))
-        : runTool(`${turn}/tool/${index}`, call, toolkit),
+        : runTool(`${turn}/tool/${index}`, call, toolkit, checkout),
     { concurrency: canRunInParallel ? "unbounded" : 1 },
   );
 });
@@ -363,17 +380,31 @@ export function make<
     readonly model: string;
     readonly thinking?: Thinking;
     readonly promptCache?: PromptCache;
+    /** With it, the agent also has the tool `bash`. */
+    readonly checkout?: Checkout;
   }): Effect.fn.Return<
     Conversation<Answer["Type"]>,
     never,
     Models | ProcessWorker | ToolServices<Tools>
   > {
-    const { model, thinking = "medium", promptCache = "short" } = options;
+    const {
+      model,
+      thinking = "medium",
+      promptCache = "short",
+      checkout,
+    } = options;
     const services = yield* Effect.context<
       Models | ProcessWorker | ToolServices<Tools>
     >();
 
-    const toolkit = (yield* Toolkit.make(...tools)) as unknown as AgentTools;
+    const ownTools = (yield* Toolkit.make(...tools)) as unknown as AgentTools;
+    const toolkit =
+      checkout === undefined
+        ? ownTools
+        : withBash(
+            ownTools,
+            (yield* bashFor(checkout)) as unknown as AgentTools,
+          );
     const offered: Toolkit.WithHandler<{}> = {
       tools: { ...toolkit.tools, [ANSWER]: answerTool },
       handle: () => Effect.die(new Error("A request must not run a tool")),
@@ -447,7 +478,7 @@ export function make<
           continue;
         }
 
-        const outputs = yield* runTools(step, calls, toolkit);
+        const outputs = yield* runTools(step, calls, toolkit, checkout);
         messages = [
           ...messages,
           ...reply.prompt.content,

@@ -3,7 +3,7 @@ import { BunRuntime, BunServices, BunSocketServer } from "@effect/platform-bun";
 import { Config, Effect, Fiber, FileSystem, Layer, Path, Stream } from "effect";
 import { ChildProcess } from "effect/process";
 import { RpcSerialization, RpcServer } from "effect/rpc";
-import { Guest, GuestFileError } from "./guest.ts";
+import { Guest, GuestCommandError, GuestFileError } from "./guest.ts";
 import { makeOutputTail } from "./output-tail.ts";
 
 const MAX_OUTPUT_BYTES = 256 * 1024;
@@ -49,7 +49,9 @@ const GuestLive = Guest.toLayer(
           duration: options.timeoutSeconds * 1000,
           orElse: () => Effect.succeed(null),
         }),
-        Effect.orDie,
+        Effect.mapError(
+          (error) => new GuestCommandError({ reason: error.message }),
+        ),
       );
 
       return { exitCode, ...tail.result() };

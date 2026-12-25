@@ -17,6 +17,12 @@ export const CommandResult = Schema.Struct({
 });
 export type CommandResult = typeof CommandResult.Type;
 
+/** The command did not start, for example because its directory does not exist. */
+export class GuestCommandError extends Schema.TaggedError<
+  GuestCommandError,
+  { readonly brand: unique symbol }
+>()("GuestCommandError", { reason: Schema.String }) {}
+
 export class GuestFileError extends Schema.TaggedError<
   GuestFileError,
   { readonly brand: unique symbol }
@@ -30,6 +36,7 @@ export const Guest = RpcGroup.make(
       timeoutSeconds: Schema.Finite,
     },
     success: CommandResult,
+    error: GuestCommandError,
   }),
 
   Rpc.make("readFile", {

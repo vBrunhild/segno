@@ -65,6 +65,29 @@ test("returns the output and the exit code of a command", async () => {
   expect(result.omittedBytes).toBe(0);
 });
 
+test("a VM that is silent for 12 seconds is not lost", async () => {
+  const result = await withGuest((guest) =>
+    Effect.gen(function* () {
+      const command = yield* guest
+        .runCommand({
+          command: "sleep 1; echo end",
+          directory,
+          timeoutSeconds: 30,
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.sleep("200 millis");
+
+      program.pause();
+      yield* Effect.sleep("12 seconds");
+      program.resume();
+
+      return yield* Fiber.join(command);
+    }),
+  );
+
+  expect(result.output).toBe("end\n");
+}, 20_000);
+
 test("keeps the end of a long output", async () => {
   const result = await run("head -c 1000000 /dev/zero | tr '\\0' x; echo end");
 

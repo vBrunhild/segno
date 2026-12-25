@@ -54,6 +54,9 @@ const openVsock = (path: string) =>
     { interruptible: true },
   );
 
+/** A VM under load can be silent for longer than the 5 seconds of Effect. */
+const SILENCE_LIMIT = "30 seconds";
+
 const reconnectPolicy = Schedule.spaced("100 millis");
 
 /**
@@ -67,6 +70,7 @@ export const connectGuest = Effect.fn("connectGuest")(function* (
     RpcClient.layerProtocolSocket({
       retryTransientErrors: true,
       retryPolicy: reconnectPolicy,
+      pingTimeout: SILENCE_LIMIT,
     }).pipe(
       Layer.provide(
         Layer.effect(
