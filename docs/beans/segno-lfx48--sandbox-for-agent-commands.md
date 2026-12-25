@@ -53,7 +53,7 @@ Decided (this replaces the proposal above):
 - [ ] The server starts each worker in a systemd scope with limits for memory and processes
 - [ ] Decide what replaces the systemd scope in a container
 - [x] `RunVms` starts a VM through `segno-vmd`, saves its image ID and stops the VM with its scope
-- [ ] Build a full test environment as an image directory for `segno-vmd import`
+- [x] Build a full test environment as an image directory for `segno-vmd import`
 - [ ] Test Segno and `segno-vmd` together in a NixOS VM
-- [ ] Wait until the services of the image are ready. After a restart, the guest program answers before the web application does (HTTP 502).
-- [ ] Remove the root test shell from the image when the spike scripts no longer need it
+- [x] Wait until the services of the image are ready. After a restart, the guest program answers before the web application does (HTTP 502).
+- [x] Remove the root test shell from the image when the spike scripts no longer need it
