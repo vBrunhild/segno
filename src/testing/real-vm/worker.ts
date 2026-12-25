@@ -1,6 +1,6 @@
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { Activity } from "effect/workflow";
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { runProcessWorker } from "../../process-worker.ts";
 import { RunVms } from "../../vm/run-vms.ts";
 import { implementWorkflow } from "../../workflow.ts";
@@ -29,41 +29,55 @@ const writeThenStopWorker = (log: string) =>
     yield* run("echo saved > file");
     yield* guest.sync();
 
-    appendFileSync(log, "stopped\n");
+    appendFileSync(log, "worker stopped\n");
     return process.exit(1);
   });
 
-const readFile = Effect.gen(function* () {
+const stopVm = (log: string) =>
+  Effect.gen(function* () {
+    const { run } = yield* startVm;
+    appendFileSync(log, "VM stopped\n");
+
+    // The answer never comes, because the VM stops first.
+    const answer = yield* run("reboot -f; sleep 10").pipe(Effect.exit);
+    if (answer._tag === "Success")
+      return yield* Effect.die("The VM still runs");
+
+    // The worker stops with its VM.
+    return yield* Effect.never;
+  });
+
+const readSavedFile = Effect.gen(function* () {
   const { restarted, run } = yield* startVm;
   if (!restarted) return yield* Effect.die("The start found no old disks");
 
   const { output } = yield* run("cat file");
-  return { output, run };
+  return output;
 });
+
+const linesOf = (log: string) =>
+  existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
 
 runProcessWorker([
   implementWorkflow(SurviveStops, ({ log }) =>
-    Activity.make({
-      name: "survive-stops",
-      success: SurviveStops.successSchema,
-      execute: Effect.gen(function* () {
-        if (!existsSync(log)) return yield* writeThenStopWorker(log);
+    Effect.gen(function* () {
+      const afterWorkerStop = yield* Activity.make({
+        name: "survive-stops/worker-stop",
+        success: Schema.String,
+        execute: Effect.suspend(() =>
+          linesOf(log).length === 0 ? writeThenStopWorker(log) : readSavedFile,
+        ).pipe(Effect.scoped, Effect.orDie),
+      });
 
-        const afterWorkerStop = yield* Effect.gen(function* () {
-          const { output, run } = yield* readFile;
+      const afterVmStop = yield* Activity.make({
+        name: "survive-stops/vm-stop",
+        success: Schema.String,
+        execute: Effect.suspend(() =>
+          linesOf(log).length === 1 ? stopVm(log) : readSavedFile,
+        ).pipe(Effect.scoped, Effect.orDie),
+      });
 
-          // The answer never comes, because the VM stops first.
-          const stopped = yield* run("reboot -f; sleep 10").pipe(Effect.exit);
-          if (stopped._tag === "Success")
-            return yield* Effect.die("The VM still runs");
-
-          return output;
-        }).pipe(Effect.scoped);
-
-        const { output: afterVmStop } = yield* readFile;
-
-        return { afterWorkerStop, afterVmStop };
-      }).pipe(Effect.scoped, Effect.orDie),
+      return { afterWorkerStop, afterVmStop };
     }),
   ),
 ]);

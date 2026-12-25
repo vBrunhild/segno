@@ -16,6 +16,7 @@ import {
   Background,
   Crash,
   Fail,
+  LoseVm,
   Progress,
   readLog,
   TestInput,
@@ -264,6 +265,27 @@ runProcessWorker(
           });
 
           return { restarted, output };
+        }).pipe(Effect.scoped, Effect.orDie),
+      }),
+    ),
+
+    implementWorkflow(LoseVm, ({ log }) =>
+      Activity.make({
+        name: "lose-vm",
+        success: LoseVm.successSchema,
+        execute: Effect.gen(function* () {
+          const vms = yield* RunVms;
+          const { restarted } = yield* vms.start({
+            name: "main",
+            image: "test",
+          });
+
+          if (!readLog(log).includes("started")) {
+            write(log, "started");
+            return yield* Effect.never;
+          }
+
+          return { restarted };
         }).pipe(Effect.scoped, Effect.orDie),
       }),
     ),

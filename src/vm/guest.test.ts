@@ -4,18 +4,18 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { startGuestProgram } from "../testing/guest.ts";
 import { connectGuest } from "./guest-client.ts";
 import { GUEST_PORT } from "./guest.ts";
 
 const directory = mkdtempSync(join(tmpdir(), "segno-guest-"));
-const guestSocket = join(directory, "guest.sock");
 const vsock = join(directory, "vsock.sock");
 
 /** Does the same handshake as the vsock device of Firecracker. */
 const firecracker = createServer((client) => {
   client.on("error", () => client.destroy());
   client.once("data", (data) => {
-    const guest = connect(guestSocket);
+    const guest = connect(program.socket);
     guest.on("error", () => client.destroy());
     guest.once("connect", () => {
       if (data.toString() !== `CONNECT ${GUEST_PORT}\n`)
@@ -28,18 +28,15 @@ const firecracker = createServer((client) => {
   });
 });
 
-let program: Bun.Subprocess;
+let program: ReturnType<typeof startGuestProgram>;
 
 beforeAll(() => {
   firecracker.listen(vsock);
-  program = Bun.spawn(
-    [process.execPath, join(import.meta.dir, "guest-program.ts")],
-    { env: { ...process.env, SEGNO_GUEST_SOCKET: guestSocket } },
-  );
+  program = startGuestProgram(directory);
 });
 
-afterAll(() => {
-  program.kill("SIGKILL");
+afterAll(async () => {
+  await program.stop();
   firecracker.close();
   rmSync(directory, { recursive: true });
 });

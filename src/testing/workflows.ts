@@ -61,6 +61,13 @@ export const UseVm = Workflow.make("UseVm", {
   idempotencyKey,
 });
 
+/** Its first worker waits until its VM stops. */
+export const LoseVm = Workflow.make("LoseVm", {
+  payload: input,
+  success: Schema.Struct({ restarted: Schema.Boolean }),
+  idempotencyKey,
+});
+
 /** Its agent calls `read`, `send` and `put`, then answers with the result of `send`. */
 export const UseAgent = Workflow.make("UseAgent", {
   payload: input,

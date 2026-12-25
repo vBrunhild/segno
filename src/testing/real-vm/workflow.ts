@@ -2,7 +2,7 @@
 import { Schema } from "effect";
 import { Workflow } from "effect/workflow";
 
-/** Its first worker is killed while the VM runs, and later the VM stops by itself. */
+/** Its first worker stops while the VM runs, and later the VM of the second one stops. */
 export const SurviveStops = Workflow.make("SurviveStops", {
   payload: { log: Schema.String },
   success: Schema.Struct({

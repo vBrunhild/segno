@@ -110,7 +110,10 @@ export function runProcessWorker(
 ): void {
   const { storage = messageStorageLayer, models = radiusModelsLayer() } =
     options;
-  const worker = { id: ProcessWorkerId.make(crypto.randomUUID()) };
+  const worker = {
+    id: ProcessWorkerId.make(crypto.randomUUID()),
+    stop: exit(1),
+  };
 
   const work = Effect.fn("work")(function* (runId: RunId, vms: VmSettings) {
     const sql = yield* SqlClient.SqlClient;

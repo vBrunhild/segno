@@ -92,7 +92,10 @@ const environment = (
 ) => {
   const services = Layer.mergeAll(
     models,
-    Layer.succeed(ProcessWorker, { id: ProcessWorkerId.make("worker-1") }),
+    Layer.succeed(ProcessWorker, {
+      id: ProcessWorkerId.make("worker-1"),
+      stop: Effect.die("The worker stopped"),
+    }),
     toolkit.toLayer({
       look: ({ at }) => handlers.look?.(at) ?? Effect.succeed(`saw ${at}`),
       change: ({ to }) =>

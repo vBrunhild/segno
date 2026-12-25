@@ -60,7 +60,7 @@ with subtest("a run keeps its files when its worker or its VM stops"):
 
     assert run["status"] == "succeeded", run
     assert run["result"] == {"afterWorkerStop": "saved\n", "afterVmStop": "saved\n"}, run
-    machine.succeed("test $(wc -l < /home/segno/log) = 1")
+    machine.succeed("test $(wc -l < /home/segno/log) = 2")
 
 with subtest("an ended run leaves no VM"):
     machine.wait_until_fails("pgrep -x firecracker", timeout=30)

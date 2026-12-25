@@ -34,24 +34,23 @@ export const startVm = Effect.fn("startVm")(function* (options: {
   const { vsock, restarted } = yield* requestStart(options);
 
   // The service does not report a VM that stops by itself, but it removes the socket.
-  const socketRemoved = fs.exists(vsock).pipe(
+  const stopped = fs.exists(vsock).pipe(
     // During the removal, the directory of the socket can already belong to root.
     Effect.orElseSucceed(() => false),
     Effect.repeat({
       until: (exists) => !exists,
       schedule: Schedule.spaced("100 millis"),
     }),
+    Effect.asVoid,
   );
 
   const guest = yield* connectGuest(vsock).pipe(
-    Effect.raceFirst(
-      socketRemoved.pipe(Effect.andThen(notReady("The VM stopped"))),
-    ),
+    Effect.raceFirst(stopped.pipe(Effect.andThen(notReady("The VM stopped")))),
     Effect.timeoutOrElse({
       duration: GUEST_TIME_LIMIT,
       orElse: () => notReady(`No answer after ${GUEST_TIME_LIMIT}`),
     }),
   );
 
-  return { guest, restarted };
+  return { guest, restarted, stopped };
 }, closeOnFailure);

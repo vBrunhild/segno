@@ -2,6 +2,7 @@
 import { Context, Effect, FileSystem, Layer, Schema, type Scope } from "effect";
 import { SqlClient } from "effect/sql";
 import type { RunId } from "../api.ts";
+import { ProcessWorker } from "../process-worker-service.ts";
 import type { VmSettings } from "./settings.ts";
 import { startVm } from "./vm.ts";
 import { ImageId, VmId } from "./vmd.ts";
@@ -25,6 +26,7 @@ export class RunVms extends Context.Service<
   {
     /**
      * The VM stops with the scope, but its disks stay for the next start with the same name.
+     * If the VM stops earlier, the worker stops too.
      * The name has at most 27 letters, digits and hyphens.
      */
     start(options: {
@@ -43,6 +45,7 @@ export class RunVms extends Context.Service<
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const fs = yield* FileSystem.FileSystem;
+        const worker = yield* ProcessWorker;
 
         /** The first start fixes the image, because the disks fit only that image. */
         const imageOfVm = Effect.fn("RunVms.imageOfVm")(function* (
@@ -78,9 +81,18 @@ export class RunVms extends Context.Service<
             const vm = vmIdOf(runId, options.name);
             const image = yield* imageOfVm(options.name, options.image);
 
-            return yield* startVm({ socket, image, vm }).pipe(
+            const started = yield* startVm({ socket, image, vm }).pipe(
               Effect.provideService(FileSystem.FileSystem, fs),
             );
+
+            // After the start, so that the scope ends this wait before it stops the VM.
+            yield* started.stopped.pipe(
+              Effect.andThen(Effect.logError("A VM stopped", { vm })),
+              Effect.andThen(worker.stop),
+              Effect.forkScoped,
+            );
+
+            return started;
           }),
         });
       }),

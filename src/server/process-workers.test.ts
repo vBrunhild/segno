@@ -11,6 +11,7 @@ import type { ModelSettings } from "../agent/settings.ts";
 import { RequestId, type Run, type RunId } from "../api.ts";
 import { makeRegistry, registerWorkflow } from "../registry.ts";
 import { connect } from "../testing/client.ts";
+import { startGuestProgram } from "../testing/guest.ts";
 import { startPostgres } from "../testing/postgres.ts";
 import { startFakeVmd } from "../testing/vmd.ts";
 import type { VmSettings } from "../vm/settings.ts";
@@ -20,6 +21,7 @@ import {
   Background,
   Crash,
   Fail,
+  LoseVm,
   Progress,
   readLog,
   ShowModel,
@@ -42,6 +44,8 @@ const MODELS_WORKER = [
   join(import.meta.dir, "../testing/models-worker.ts"),
 ];
 
+const TEST_IMAGE = ImageId.make(`sha256:${"a".repeat(64)}`);
+
 const registry = makeRegistry({
   workflows: [
     registerWorkflow(Approve, "Waits for an approval"),
@@ -50,6 +54,7 @@ const registry = makeRegistry({
     registerWorkflow(Progress, "Crashes between saved steps"),
     registerWorkflow(Fail, "Fails"),
     registerWorkflow(UseVm, "Uses a VM"),
+    registerWorkflow(LoseVm, "Loses its VM"),
     registerWorkflow(UseAgent, "Asks an agent"),
     registerWorkflow(ShowModel, "Asks for a model"),
   ],
@@ -429,18 +434,31 @@ test(
   20_000,
 );
 
-test("the next worker starts the VM of a stopped worker again", async () => {
+/** Runs a test against a server whose workers can start VMs from `TEST_IMAGE`. */
+async function withVms<A, E>(
+  body: (
+    vmd: ReturnType<typeof startFakeVmd>,
+  ) => Effect.Effect<A, E, HttpClient.HttpClient | SqlClient.SqlClient>,
+) {
   const directory = await mkdtemp(join(tmpdir(), "vm-"));
-  const guestSocket = join(directory, "guest.sock");
-  const program = Bun.spawn(
-    [process.execPath, join(import.meta.dir, "../vm/guest-program.ts")],
-    { env: { ...process.env, SEGNO_GUEST_SOCKET: guestSocket } },
-  );
-  const vmd = startFakeVmd({ directory, guestSocket });
-  const image = ImageId.make(`sha256:${"a".repeat(64)}`);
+  const program = startGuestProgram(directory);
+  const vmd = startFakeVmd({ directory, guestSocket: program.socket });
 
   try {
-    await withProcessWorkers(
+    await withProcessWorkers(body(vmd), {
+      vms: { socket: vmd.socket, images: { test: TEST_IMAGE } },
+    });
+  } finally {
+    vmd.close();
+    await program.stop();
+    await rm(directory, { recursive: true });
+  }
+}
+
+test(
+  "the next worker starts the VM of a stopped worker again",
+  () =>
+    withVms((vmd) =>
       Effect.gen(function* () {
         const { id } = yield* submit("UseVm");
 
@@ -450,18 +468,40 @@ test("the next worker starts the VM of a stopped worker again", async () => {
         });
         expect(vmd.requests[0]).toEqual({
           request: "start",
-          image,
+          image: TEST_IMAGE,
           vm: VmId.make(`${id}-main`),
         });
       }),
-      { vms: { socket: vmd.socket, images: { test: image } } },
-    );
-  } finally {
-    vmd.close();
-    program.kill("SIGKILL");
-    await rm(directory, { recursive: true });
-  }
-}, 20_000);
+    ),
+  20_000,
+);
+
+test(
+  "a worker stops with its VM, and the next one starts the VM again",
+  () =>
+    withVms((vmd) =>
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("LoseVm");
+        yield* Effect.sync(() => readLog(log)).pipe(
+          Effect.repeat({
+            until: (lines) => lines.includes("started"),
+            schedule: Schedule.spaced("20 millis"),
+          }),
+        );
+
+        const stopVm = vmd.running.get(`${id}-main`);
+        expect(stopVm).toBeDefined();
+        stopVm?.();
+
+        expect(yield* waitFor(id, ...ended)).toMatchObject({
+          status: "succeeded",
+          result: { restarted: true },
+        });
+        expect(count(readLog(log), "worker")).toBe(2);
+      }),
+    ),
+  20_000,
+);
 
 test("a workflow can use the models and the ID of its worker", async () => {
   const results = await withProcessWorkers(

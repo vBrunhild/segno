@@ -5,6 +5,7 @@ import { TestClock } from "effect/testing";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { startGuestProgram } from "../testing/guest.ts";
 import { refusal, startFakeVmd } from "../testing/vmd.ts";
 import { startVm } from "./vm.ts";
 import { deleteVm, ImageId, VmId } from "./vmd.ts";
@@ -15,22 +16,18 @@ const VM = VmId.make("run-1");
 const IN_USE = refusal("vm_already_running");
 
 let directory: string;
-let program: Bun.Subprocess;
+let program: ReturnType<typeof startGuestProgram>;
 let vmd: ReturnType<typeof startFakeVmd>;
 
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "vm-"));
-  const guestSocket = join(directory, "guest.sock");
-  program = Bun.spawn(
-    [process.execPath, join(import.meta.dir, "guest-program.ts")],
-    { env: { ...process.env, SEGNO_GUEST_SOCKET: guestSocket } },
-  );
-  vmd = startFakeVmd({ directory, guestSocket });
+  program = startGuestProgram(directory);
+  vmd = startFakeVmd({ directory, guestSocket: program.socket });
 });
 
-afterEach(() => {
+afterEach(async () => {
   vmd.close();
-  program.kill("SIGKILL");
+  await program.stop();
   rmSync(directory, { recursive: true });
 });
 
@@ -126,8 +123,7 @@ test("gives up after 30 seconds on a VM that does not stop", async () => {
 });
 
 test("stops a VM whose program does not answer for 60 seconds", async () => {
-  program.kill("SIGKILL");
-  await program.exited;
+  await program.stop();
 
   await run(
     Effect.gen(function* () {
@@ -209,8 +205,7 @@ test("reports a service that stops during a start", async () => {
 });
 
 test("reports a VM that stops before its program answers", async () => {
-  program.kill("SIGKILL");
-  await program.exited;
+  await program.stop();
 
   const error = await run(
     Effect.gen(function* () {
