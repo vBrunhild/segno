@@ -20,18 +20,21 @@ An earlier version of the loop is in the history: `jj file show -r 950bfa9d spik
 - [ ] The loop ends only with a valid `answer`, and follows the table of replies in "The loop"
 - [ ] Read-only tools of one reply run in parallel. The results stay in the order of the calls
 - [ ] `ask` fails with the typed errors in "Failures of an agent", and retries a request as described there
-- [ ] Each step saves the data in "What a step saves". Cost and prices are not part of this task
+- [ ] Each step saves the data in "What a step saves". Prices are not part of this task
 - [ ] A new worker continues as described in "After a crash". A test kills the worker at each of these points
 - [ ] `bash` follows the section "`bash`", with the real guest program in a test
 - [ ] If the VM stops while the worker lives, the worker exits, and the run continues in a new worker
 - [ ] A setting names the model of each agent
+- [ ] Requests go to Radius, as described in "Model providers"
+- [ ] A workflow chooses the prompt cache of each conversation. The default is `short`. A reply saves the tokens read from the cache and written to it
+- [ ] A model request and a VM that does not answer have the time limits in the design
 - [ ] A fake model makes agents testable without a network
-- [ ] One request to a real provider works. The owner starts this test, because it costs money
+- [ ] One request to Radius works. The owner starts this test, because it costs money
 
 ## Limits of this task
 
 - `Resource` and checkouts do not exist yet (`segno-ms5tz`). `start` therefore takes the VM that `RunVms` started, and a directory in it, in place of `checkout`.
-- Cost, prices and the cost limit are `segno-9m5tt`. A reply saves its model and tokens.
+- Prices and the cost limit are `segno-9m5tt`. A reply saves its model, its tokens and the cost that Radius reports.
 - The check for two steps with the same name is `segno-7mrk5`.
 - No commits with `jj`, no run events, no skills, no compaction, no file tools and no tool for background commands.
 - The turn limit is a plain function or value, so an experiment can replace it. No plugin system.

@@ -159,13 +159,13 @@ The default cost limit is $5 for each run. The settings file can change the defa
 
 Segno checks the limit before each request to a model. When the run reaches the limit, it is suspended. The user then raises the limit or cancels the run. One request can go past the limit.
 
-The model providers report tokens, not dollars. Segno calculates the cost:
+Radius reports the cost of each reply in dollars, and Segno saves that cost. Other providers can report only tokens. For them, Segno calculates the cost:
 
 1. The server downloads the price list from `https://models.dev/api.json` each day and saves it in Postgres. If the download fails, Segno keeps the last list and shows its age.
 2. The worker calculates the cost of each model reply. It saves the cost and the prices in the same step as the reply.
 3. If a worker dies during a request, the provider can bill a reply that Segno never received. Segno then shows the cost of the run as incomplete.
 
-If a model has no price in the list or in the settings, the run does not start. The cost does not include discounts or taxes.
+If the provider reports no cost, and the model has no price in the list or in the settings, the run does not start. A calculated cost does not include discounts or taxes.
 
 ### Concurrency
 
@@ -187,7 +187,7 @@ const Fixer = Agent.make("fixer", {
   maxTurns: 80,
 });
 
-const fixer = yield* Fixer.start({ checkout });
+const fixer = yield* Fixer.start({ checkout, promptCache: "short" });
 const fix = yield* fixer.ask({ name: "fix", prompt: fixBrief(input) });
 const rework = yield* fixer.ask({ name: "rework", prompt: reworkBrief(findings) });
 ```
@@ -198,6 +198,27 @@ const rework = yield* fixer.ask({ name: "rework", prompt: reworkBrief(findings) 
 - The model of each agent is a setting.
 
 Segno runs the agent loop itself with `effect/ai`. The loop runs in the worker.
+
+### Model providers
+
+The first version uses [Radius](https://radius.earendil.com/), a gateway to the models of many labs. OpenAI, Anthropic, OpenRouter and custom providers come later. The loop does not know the provider, so a new provider changes only the layer that sends requests.
+
+- Radius has its own protocol, `POST /v1/messages`, which streams the reply. Segno has a small client for it, and does not use the packages of Pi.
+- A reply counts only after its last event. If the stream ends early, the request failed.
+- The key is the setting `SEGNO_RADIUS_API_KEY`. The server gives it to the worker, and it never enters a VM.
+- Name a fixed model in the settings, not a virtual model of Radius. A virtual model can change to another model during a conversation.
+
+### Prompt cache
+
+Each turn sends the whole conversation again. With a prompt cache, the provider reads the known part at a lower price. The workflow chooses the cache when it starts a conversation:
+
+| `promptCache` | Use |
+| --- | --- |
+| `"short"` | The default. The turns follow each other within a few minutes. |
+| `"long"` | The agent often waits longer, for example for a slow test suite or for a reviewer. Writing to this cache can cost more. |
+| `"none"` | A conversation with one request, which never reads the cache. |
+
+The value is a wish. Each provider maps it to what the model supports, and how long an entry lives depends on the provider. Each saved reply has the tokens read from the cache and written to it, so the user can see if the choice was good.
 
 ### The loop
 
@@ -233,7 +254,7 @@ If all calls of a reply are marked `Tool.Readonly`, they run in parallel. Otherw
 | `ReplyCutOff` | The token limit cut off two replies in sequence. |
 | `TooManyTurns` | The agent reached its turn limit without a valid answer. |
 
-Segno sends a request at most 5 times, with a longer wait before each retry. It retries only errors that can go away, such as a rate limit or a network error. A wrong key or an invalid request fails at once.
+Segno sends a request at most 5 times, with a longer wait before each retry. It retries only errors that can go away, such as a rate limit or a network error. A wrong key or an invalid request fails at once. A request without a complete reply after 10 minutes counts as a network error.
 
 The conversation stays after an error. The workflow can continue it with another `ask`.
 
@@ -242,7 +263,7 @@ The conversation stays after an error. The workflow can continue it with another
 | Step | Saved data |
 | --- | --- |
 | Start of a request or a tool call | The ID of the worker that started it |
-| Model reply | The complete reply, the reason why it ended, the model, the tokens, the cost and the prices |
+| Model reply | The complete reply, the reason why it ended, the model, the tokens and the cost. Also the prices, if Segno calculated the cost |
 | Tool result | The result that the agent gets, and if it is an error |
 
 Segno does not save the conversation itself. After a restart, the workflow runs again from the start, and the saved steps build the same conversation. The instructions and the tools cannot change, because they are in the bundle.
@@ -268,6 +289,7 @@ An agent with a checkout gets the tool `bash`. An agent without a checkout has o
 - The agent gets the exit code and the last 30,000 characters of the output. If the start is missing, the result says how much. The agent can write a long output to a file and search in it.
 - Segno runs `sync` in the VM before it saves the result.
 - An exit code other than 0 is a normal result, not an error of the workflow.
+- If the VM does not answer 30 seconds after the time limit of the command, Segno treats the VM as stopped, and the worker exits.
 - There is no tool for background commands. A command can start a program in the background, but the program ends with the VM. The first `bash` result after a restart of the VM says that background programs are gone.
 
 ### Access
