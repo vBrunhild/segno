@@ -14,7 +14,6 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 - Write a workflow as a script that hands work between agents and code.
 - Declare the input, output, errors and dependencies of each workflow in its types.
 - Continue every run after a crash or a restart.
-- Choose the workflow for a free-text task with a router that is itself a workflow.
 - Let each workflow decide where a person must approve.
 - Test a workflow with fake agents and fake services.
 
@@ -24,7 +23,7 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 - Support for operating systems other than Linux.
 - Sources other than the CLI and Gmail, such as GitHub issues.
 - Workers on more than one machine. Each worker would then need its own copy of the checkout, with Git commits to move the progress.
-- A model that chooses the workflow.
+- A router or an orchestrator agent that chooses the workflow. This can be a separate project that uses Segno.
 - An agent that writes workflows.
 - Custom context compression, such as billion-context. Simple compaction is enough for short agent conversations.
 
@@ -34,9 +33,8 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 | --- | --- |
 | Source | Where tasks come from. The first sources are the CLI and Gmail. |
 | Task | One request for work. It names a workflow and has a typed input. |
-| Router | A workflow that reads free text and chooses the workflow for it. |
 | Workflow | A named, versioned TypeScript program with typed input, output and errors. |
-| Registry | The list of workflows that the router can choose. |
+| Registry | The list of workflows that a task can name. |
 | Run | One execution of a workflow for one task. |
 | Step | One unit of work in a run. Segno saves its result. |
 | Agent | A model with instructions and tools that answers one request from a workflow. |
@@ -51,7 +49,7 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 ## Main flow
 
 1. A source sends a task to the server, for example the CLI or the Gmail source.
-2. The task names its workflow. Free text goes to the router workflow, which starts another run. If the workflow does not exist, Segno rejects the task and shows the reason.
+2. The task names its workflow. If the workflow does not exist, Segno rejects the task and shows the reason.
 3. Segno validates the task input against the input schema of the workflow.
 4. Segno saves a new run with the workflow name, the workflow version and the input.
 5. When a place is free, the server starts a worker with the bundle of the run.
@@ -59,7 +57,7 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 7. When the run waits for a person, a lock or a timer, it is suspended and the worker exits. The server starts a new worker when the run can continue.
 8. The run ends with a typed result or a typed error. Segno shows it to the user.
 
-## Tasks and routing
+## Tasks
 
 A task names its workflow:
 
@@ -72,9 +70,7 @@ A task names its workflow:
 
 The input schema of the workflow validates `input`. Segno saves the source of each task.
 
-There are no routing rules. A source that knows what it sends names the workflow, for example `ClassifyEmail` for each new email.
-
-Free text goes to the `Route` workflow. It uses `decide` with the names and descriptions of the workflows, and then starts a run.
+Segno does not choose the workflow. The source names it, for example `ClassifyEmail` for each new email.
 
 ### Decisions
 
@@ -121,7 +117,7 @@ const FixIssueLive = implementWorkflow(FixIssue, Effect.fn(function* (input) {
 
 A workflow does not need a directory. For example, a workflow can read a calendar and send a summary by email.
 
-Each workflow in the registry has a name, a version, a description and an input schema. The router and the user choose a workflow by its description.
+Each workflow in the registry has a name, a version, a description and an input schema. People and agents choose a workflow by its description.
 
 ### Rules for workflow authors
 
