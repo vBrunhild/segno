@@ -187,7 +187,7 @@ const Fixer = Agent.make("fixer", {
   maxTurns: 80,
 });
 
-const fixer = yield* Fixer.start({ checkout, promptCache: "short" });
+const fixer = yield* Fixer.start({ checkout, thinking: "high", promptCache: "short" });
 const fix = yield* fixer.ask({ name: "fix", prompt: fixBrief(input) });
 const rework = yield* fixer.ask({ name: "rework", prompt: reworkBrief(findings) });
 ```
@@ -207,6 +207,10 @@ The first version uses [Radius](https://radius.earendil.com/), a gateway to the 
 - A reply counts only after its last event. If the stream ends early, the request failed.
 - The key is the setting `SEGNO_RADIUS_API_KEY`. The server gives it to the worker, and it never enters a VM.
 - Name a fixed model in the settings, not a virtual model of Radius. A virtual model can change to another model during a conversation.
+
+### Thinking level
+
+The workflow chooses how much the model thinks when it starts a conversation. `thinking` is `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. The default is `"medium"`. A higher level costs more tokens. The level stays the same for the whole conversation.
 
 ### Prompt cache
 

@@ -26,6 +26,7 @@ An earlier version of the loop is in the history: `jj file show -r 950bfa9d spik
 - [ ] If the VM stops while the worker lives, the worker exits, and the run continues in a new worker
 - [ ] A setting names the model of each agent
 - [ ] Requests go to Radius, as described in "Model providers"
+- [ ] A workflow chooses the thinking level of each conversation. The default is `medium`
 - [ ] A workflow chooses the prompt cache of each conversation. The default is `short`. A reply saves the tokens read from the cache and written to it
 - [ ] A model request and a VM that does not answer have the time limits in the design
 - [ ] A fake model makes agents testable without a network

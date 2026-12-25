@@ -33,7 +33,7 @@ A typical workflow prepares a checkout, asks a worker agent, runs the checks and
 | Worker limit | Counts only runs that need a process now. |
 | Start a run from a workflow | A workflow starts runs and waits until one of them ends. Cancel stops the child runs first. |
 | Agent definitions and agent loop | Typed answers, a conversation that continues after a rework, and retries after a failure of the model API. |
-| Radius as the model provider | The workflow chooses the prompt cache of each conversation. |
+| Radius as the model provider | The workflow chooses the thinking level and the prompt cache of each conversation. |
 | `bash` for agents | Only in the sandbox. The first version has no file tools. An experiment decides if they are worth adding (`segno-237uz`). |
 | Compaction | An agent can take many turns for one answer. |
 | Cost of each reply | An event. Radius reports the cost. The price list is for providers that report only tokens, so it can wait for the first of them. |
