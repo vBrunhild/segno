@@ -287,6 +287,39 @@ test(
 );
 
 test(
+  "a run continues after the database rejected its results for a short time",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          CREATE FUNCTION reject_for_a_short_time() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            IF clock_timestamp() < (SELECT ends_at FROM rejection) THEN
+              RAISE EXCEPTION 'rejected by the test';
+            END IF;
+            RETURN NEW;
+          END $$
+        `;
+        yield* sql`CREATE TABLE rejection AS SELECT now() + interval '4 seconds' AS ends_at`;
+        yield* sql`
+          CREATE TRIGGER reject BEFORE INSERT ON runs_v1_replies
+          FOR EACH ROW EXECUTE FUNCTION reject_for_a_short_time()
+        `;
+
+        const { id, log } = yield* submit("Approve");
+        yield* waitFor(id, "suspended");
+        yield* approve(id);
+
+        expect((yield* waitFor(id, ...ended)).status).toBe("succeeded");
+        for (const name of ["a", "b", "c", "d"])
+          expect(count(readLog(log), `ran ${name}`)).toBe(1);
+      }),
+    ),
+  60_000,
+);
+
+test(
   "an approval that arrives while the worker exits is not lost",
   () =>
     withProcessWorkers(

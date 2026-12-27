@@ -2,7 +2,7 @@
 import { Context, Effect, FileSystem, Layer, Schema, type Scope } from "effect";
 import { SqlClient } from "effect/sql";
 import type { RunId } from "../api.ts";
-import { ProcessWorker } from "../process-worker-service.ts";
+import { ProcessWorker, retryOrStop } from "../process-worker-service.ts";
 import type { VmSettings } from "./settings.ts";
 import { startVm } from "./vm.ts";
 import { ImageId, VmId } from "./vmd.ts";
@@ -61,12 +61,14 @@ export class RunVms extends Context.Service<
               INSERT INTO virtual_machines (run_id, name, image)
               VALUES (${runId}, ${name}, ${configured})
               ON CONFLICT DO NOTHING
-            `.pipe(Effect.orDie);
+            `.pipe(retryOrStop, Effect.provideService(ProcessWorker, worker));
 
           const [row] = yield* sql`
             SELECT image FROM virtual_machines
             WHERE run_id = ${runId} AND name = ${name}
           `.pipe(
+            retryOrStop,
+            Effect.provideService(ProcessWorker, worker),
             Effect.flatMap((rows) => decodeImage(rows)),
             Effect.orDie,
           );

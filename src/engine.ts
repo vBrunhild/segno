@@ -1,7 +1,8 @@
 /** Effect's workflow engine, set up so that one process works on one run. */
-import { Layer, Option } from "effect";
+import { Effect, Layer, Option } from "effect";
 import {
   ClusterWorkflowEngine,
+  MessageStorage,
   RunnerHealth,
   Runners,
   RunnerStorage,
@@ -12,6 +13,7 @@ import {
 import { Digest } from "effect/crypto";
 import type { SqlClient } from "effect/sql";
 import type { RunId } from "./api.ts";
+import { ProcessWorker, retryOrStop } from "./process-worker-service.ts";
 
 /** Change the version if an Effect upgrade changes the tables. */
 const TABLES = { prefix: "runs_v1" };
@@ -29,9 +31,9 @@ export const shardGroupOfRun = (runId: string) => runId;
  * Runner storage stays in memory, because its Postgres locks are numbered by position in the
  * list of one runner, so all runs would share a lock. The worker takes its own lock.
  */
-const engineLayer = (
+const engineLayer = <E, R>(
   runId: RunId,
-  storage: typeof messageStorageLayer,
+  storage: Layer.Layer<MessageStorage.MessageStorage, E, R>,
   role: Partial<ShardingConfig.ShardingConfig["Service"]>,
 ) =>
   ClusterWorkflowEngine.layer.pipe(
@@ -53,11 +55,31 @@ const engineLayer = (
     Layer.provide(Digest.layerWebCrypto),
   );
 
+/** Effect tries for only about a second to save a result, and then the run never ends. */
+const keepUnsavedReplies = (storage: typeof messageStorageLayer) =>
+  Layer.effect(
+    MessageStorage.MessageStorage,
+    Effect.gen(function* () {
+      const messages = yield* MessageStorage.MessageStorage;
+      const worker = yield* ProcessWorker;
+
+      return MessageStorage.MessageStorage.of({
+        ...messages,
+        saveReply: (reply) =>
+          messages.saveReply(reply).pipe(
+            Effect.catchTag("MalformedMessage", (error) => Effect.die(error)),
+            retryOrStop,
+            Effect.provideService(ProcessWorker, worker),
+          ),
+      });
+    }),
+  ).pipe(Layer.provide(storage));
+
 /** Works on the run. Tests replace the storage to stop a worker at a chosen write. */
 export const processWorkerEngineLayer = (
   runId: RunId,
   storage: typeof messageStorageLayer,
-) => engineLayer(runId, storage, {});
+) => engineLayer(runId, keepUnsavedReplies(storage), {});
 
 /** Saves messages for the run without working on it. */
 export const clientEngineLayer = (runId: RunId) =>

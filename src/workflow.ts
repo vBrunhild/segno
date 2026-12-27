@@ -18,7 +18,7 @@ import {
 import type { Models } from "./agent/models.ts";
 import type { RunId } from "./api.ts";
 import { shardGroupOfRun } from "./engine.ts";
-import type { ProcessWorker } from "./process-worker-service.ts";
+import { type ProcessWorker, retryOrStop } from "./process-worker-service.ts";
 import type { RunVms } from "./vm/run-vms.ts";
 
 export const approvalSignal = (name: string) =>
@@ -35,7 +35,7 @@ export const waitForApproval = Effect.fn("waitForApproval")(function* (
   yield* sql`
     INSERT INTO approvals (run_id, name) VALUES (${executionId}, ${name})
     ON CONFLICT DO NOTHING
-  `.pipe(Effect.orDie);
+  `.pipe(retryOrStop);
 
   yield* DurableDeferred.await(approvalSignal(name));
 });

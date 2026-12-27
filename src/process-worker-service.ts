@@ -1,4 +1,4 @@
-import { Context, type Effect, Schema } from "effect";
+import { Context, Effect, Schedule, Schema } from "effect";
 
 export const ProcessWorkerId = Schema.String.pipe(
   Schema.brand("ProcessWorkerId"),
@@ -15,3 +15,20 @@ export class ProcessWorker extends Context.Service<
     readonly stop: Effect.Effect<never>;
   }
 >()("segno/process-worker-service/ProcessWorker") {}
+
+/**
+ * For each use of the database that a run needs. It tries again for about a minute. Then the
+ * worker stops, and a new worker continues from the saved steps.
+ */
+export const retryOrStop = <A, E, R>(useDatabase: Effect.Effect<A, E, R>) =>
+  useDatabase.pipe(
+    Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 120 }),
+    Effect.catch((error) =>
+      Effect.gen(function* () {
+        const worker = yield* ProcessWorker;
+        yield* Effect.logError("The database does not work", error);
+
+        return yield* worker.stop;
+      }),
+    ),
+  );
