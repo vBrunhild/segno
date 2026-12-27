@@ -122,6 +122,12 @@ const addRunEvents = Effect.gen(function* () {
   `;
 });
 
+const addGivenApprovals = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`ALTER TABLE approvals ADD COLUMN given_at timestamptz`;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
@@ -131,6 +137,7 @@ export const TablesLayer = Layer.effectDiscard(
       "0004_add_end_of_runs": addEndOfRuns,
       "0005_add_costs": addCosts,
       "0006_add_run_events": addRunEvents,
+      "0007_add_given_approvals": addGivenApprovals,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

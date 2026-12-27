@@ -205,7 +205,14 @@ test(
         expect(count(readLog(log), "worker")).toBe(1);
         expect(readLog(log)).not.toContain("cleaned");
 
+        const client = yield* connect(TOKEN);
+        const pendingApprovals = client.runs
+          .get({ params: { id } })
+          .pipe(Effect.map((run) => run.pendingApprovals));
+        expect(yield* pendingApprovals).toEqual(["merge"]);
+
         yield* approve(id);
+        expect(yield* pendingApprovals).toEqual([]);
         const run = yield* waitFor(id, ...ended);
 
         expect(run).toMatchObject({
@@ -382,6 +389,8 @@ test(
         const run = yield* waitFor(id, ...ended);
         expect(run.status).toBe("cancelled");
         expect(run.failure).toBe("The run was cancelled");
+        expect(run.pendingApprovals).toEqual([]);
+        expect(run.endedAt).not.toBeNull();
         expect(count(readLog(log), "cleaned")).toBe(1);
         expect(readLog(log)).not.toContain("ran d");
 

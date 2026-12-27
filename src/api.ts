@@ -33,18 +33,14 @@ export const CostLimit = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(
 );
 export type CostLimit = typeof CostLimit.Type;
 
-export const Run = Schema.Struct({
+export const RunSummary = Schema.Struct({
   id: RunId,
   workflow: Schema.String,
   attempt: Schema.Int,
   status: RunStatus,
-  input: Schema.Json,
 
-  /** What the workflow returned, if the run succeeded. */
-  result: Schema.NullOr(Schema.Json),
-
-  /** The reason, if the run failed or was cancelled. */
-  failure: Schema.NullOr(Schema.String),
+  /** The approvals that a run in progress waits for, oldest first. */
+  pendingApprovals: Schema.Array(Schema.String),
 
   /** The known cost of the model requests in dollars. */
   cost: Schema.Finite,
@@ -55,6 +51,19 @@ export const Run = Schema.Struct({
   /** A suspended run with at least this cost waits for a higher limit. */
   costLimit: CostLimit,
   createdAt: Schema.DateTimeUtcFromString,
+  endedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+});
+export type RunSummary = typeof RunSummary.Type;
+
+export const Run = Schema.Struct({
+  ...RunSummary.fields,
+  input: Schema.Json,
+
+  /** What the workflow returned, if the run succeeded. */
+  result: Schema.NullOr(Schema.Json),
+
+  /** The reason, if the run failed or was cancelled. */
+  failure: Schema.NullOr(Schema.String),
 });
 export type Run = typeof Run.Type;
 
@@ -201,7 +210,7 @@ export class Api extends HttpApi.make("segno").add(
         success: Schema.Struct({ run: Run, created: Schema.Boolean }),
         error: [NoRuleForKind, UnknownWorkflow, InvalidInput],
       }),
-      HttpApiEndpoint.get("list", "/", { success: Schema.Array(Run) }),
+      HttpApiEndpoint.get("list", "/", { success: Schema.Array(RunSummary) }),
       HttpApiEndpoint.get("get", "/:id", {
         params: { id: RunId },
         success: Run,

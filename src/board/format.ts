@@ -1,3 +1,5 @@
+import type { RunSummary } from "../api.ts";
+
 const dollars = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -10,5 +12,33 @@ export const formatCost = (run: {
   readonly cost: number;
   readonly isCostComplete: boolean;
 }) => `${run.isCostComplete ? "" : "at least "}${formatDollars(run.cost)}`;
+
+/** Without an end, the duration grows with the clock of the browser. */
+export function formatDuration(start: string, end: string | null) {
+  const endedAt = end === null ? Date.now() : Date.parse(end);
+  const milliseconds = Math.max(0, endedAt - Date.parse(start));
+  const seconds = Math.floor(milliseconds / 1_000);
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+
+  if (hours > 0) return `${hours} h ${minutes % 60} min`;
+  if (minutes > 0) return `${minutes} min ${seconds % 60} s`;
+  if (seconds >= 10) return `${seconds} s`;
+  return `${(Math.floor(milliseconds / 100) / 10).toFixed(1)} s`;
+}
+
+export function formatWaits(run: typeof RunSummary.Encoded) {
+  const approvals = run.pendingApprovals.map(
+    (approval) => `Waits for approval: ${approval}`,
+  );
+  const isAtLimit = run.endedAt === null && run.cost >= run.costLimit;
+
+  return [...approvals, ...(isAtLimit ? ["Reached its cost limit"] : [])].join(
+    "\n",
+  );
+}
+
+export const formatJson = (value: unknown) =>
+  typeof value === "string" ? value : JSON.stringify(value, null, 2);
 
 export const formatTime = (time: string) => new Date(time).toLocaleString();

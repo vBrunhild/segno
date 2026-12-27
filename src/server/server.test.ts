@@ -102,7 +102,38 @@ test("a submitted task becomes a queued run", () =>
       });
 
       expect(yield* client.runs.get({ params: { id: run.id } })).toEqual(run);
-      expect(yield* client.runs.list()).toEqual([run]);
+      const { input: _, result: _1, failure: _2, ...summary } = run;
+      expect(yield* client.runs.list()).toEqual([summary]);
+    }),
+  ));
+
+test("the list has runs in progress first and no inputs or results", () =>
+  withServer(
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      const submit = (issue: number) =>
+        client.runs
+          .submit({ payload: submission({ input: { issue } }) })
+          .pipe(Effect.map(({ run }) => run.id));
+
+      const waiting = yield* submit(1);
+      const newer = yield* submit(2);
+      const succeeded = yield* submit(3);
+      yield* setStatus(waiting, "suspended");
+      yield* setStatus(succeeded, "succeeded");
+
+      const listed = yield* client.runs.list();
+      expect(listed.map(({ id }) => id)).toEqual([newer, waiting, succeeded]);
+      expect(listed.map(({ endedAt }) => endedAt === null)).toEqual([
+        true,
+        true,
+        false,
+      ]);
+
+      const answer = yield* HttpClient.get("/runs", {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      }).pipe(Effect.flatMap((response) => response.text));
+      expect(answer).not.toMatch(/"(input|result|failure)"/);
     }),
   ));
 

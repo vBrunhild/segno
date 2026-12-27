@@ -11,6 +11,7 @@ import {
   type RunEvent,
   type RunId,
   RunNotFound,
+  RunSummary,
   SavedRunEvent,
   type Submission,
   type UnknownWorkflow,
@@ -19,12 +20,18 @@ import type { RegisteredWorkflow, Registry } from "../registry.ts";
 import { insertEvent } from "../run-events.ts";
 import { sendApproval, sendCancel, sendLimitChanged } from "./messages.ts";
 
-const RunRow = Schema.Struct({
-  ...Run.fields,
+const dates = {
   createdAt: Schema.DateTimeUtcFromDate,
-});
+  endedAt: Schema.NullOr(Schema.DateTimeUtcFromDate),
+};
 
-const decodeRunRows = Schema.decodeUnknownEffect(Schema.Array(RunRow));
+const decodeRunRows = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ ...Run.fields, ...dates })),
+);
+
+const decodeSummaries = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ ...RunSummary.fields, ...dates })),
+);
 
 const MOST_EVENTS = 1000;
 
@@ -54,8 +61,8 @@ export class Runs extends Context.Service<
       NoRuleForKind | UnknownWorkflow | InvalidInput
     >;
 
-    /** Newest first. */
-    readonly list: Effect.Effect<ReadonlyArray<Run>>;
+    /** Runs in progress first, then ended runs. Newest first in both groups. */
+    readonly list: Effect.Effect<ReadonlyArray<RunSummary>>;
 
     get(id: RunId): Effect.Effect<Run, RunNotFound>;
 
@@ -86,12 +93,15 @@ export class Runs extends Context.Service<
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
 
-        const columns = sql.literal(
-          `runs.id, runs.workflow, runs.attempt, runs.status, runs.input, runs.result, runs.failure, runs.created_at AS "createdAt",
+        const summaryColumns = sql.literal(
+          `runs.id, runs.workflow, runs.attempt, runs.status, runs.created_at AS "createdAt", runs.ended_at AS "endedAt",
           runs.cost_limit AS "costLimit",
+          (SELECT coalesce(json_agg(name ORDER BY requested_at, name), '[]') FROM approvals
+            WHERE run_id = runs.id AND given_at IS NULL AND runs.ended_at IS NULL) AS "pendingApprovals",
           (SELECT coalesce(sum(cost), 0) FROM model_requests WHERE run_id = runs.id) AS cost,
           NOT EXISTS (SELECT 1 FROM model_requests WHERE run_id = runs.id AND cost IS NULL) AS "isCostComplete"`,
         );
+        const columns = sql`${summaryColumns}, runs.input, runs.result, runs.failure`;
 
         const save = Effect.fn("Runs.save")(function* (
           submission: Submission,
@@ -179,8 +189,11 @@ export class Runs extends Context.Service<
             );
           }),
 
-          list: sql`SELECT ${columns} FROM runs ORDER BY created_at DESC, id`.pipe(
-            decodeRuns,
+          list: sql`
+            SELECT ${summaryColumns} FROM runs
+            ORDER BY ended_at IS NOT NULL, created_at DESC, id
+          `.pipe(
+            Effect.flatMap((rows) => decodeSummaries(rows)),
             Effect.orDie,
           ),
 
@@ -216,6 +229,12 @@ export class Runs extends Context.Service<
             yield* sendApproval(run, approval).pipe(
               Effect.provideService(SqlClient.SqlClient, sql),
             );
+
+            // Last, so after a crash the approval is still pending and the user can give it again.
+            yield* sql`
+              UPDATE approvals SET given_at = coalesce(given_at, now())
+              WHERE run_id = ${id} AND name = ${approval}
+            `.pipe(Effect.orDie);
           }),
 
           setCostLimit: Effect.fn("Runs.setCostLimit")(

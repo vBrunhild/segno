@@ -218,6 +218,52 @@ test("an update of the list keeps the focus", () =>
     }),
   ));
 
+test("a run that ends moves down and keeps the focus", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* submit("First");
+      const second = yield* submit("Second");
+      const view = yield* openBoard(url);
+      yield* waitForText(view, "Second");
+      yield* evaluate(view, "document.querySelector('td a').focus()");
+
+      yield* sql`UPDATE runs SET status = 'succeeded', ended_at = now() WHERE id = ${second.id}`;
+      yield* waitForText(view, "succeeded");
+
+      expect(
+        yield* evaluate<unknown>(
+          view,
+          "[document.activeElement.hash, document.querySelector('td a').textContent]",
+        ),
+      ).toEqual([`#/runs/${second.id}`, "First"]);
+    }),
+  ));
+
+test("the list shows what a run waits for", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const first = yield* submit("First");
+      const second = yield* submit("Second");
+      yield* sql`UPDATE runs SET status = 'running' WHERE id = ${first.id}`;
+      yield* sql`INSERT INTO approvals (run_id, name) VALUES (${first.id}, 'merge')`;
+      yield* sql`UPDATE runs SET status = 'suspended' WHERE id = ${second.id}`;
+      yield* sql`INSERT INTO model_requests (id, run_id, step, cost) VALUES (${crypto.randomUUID()}, ${second.id}, 'a', 5)`;
+
+      const view = yield* openBoard(url);
+      yield* waitForText(view, "Waits for approval: merge");
+      yield* waitForText(view, "Reached its cost limit");
+
+      yield* sql`UPDATE runs SET status = 'failed', ended_at = now()`;
+      yield* waitForText(view, "failed");
+      const text = yield* evaluate<string>(view, "document.body.innerText");
+      expect(text).not.toContain("Waits for approval");
+      expect(text).not.toContain("Reached its cost limit");
+      expect(text).toContain("$5.00");
+    }),
+  ));
+
 test("a workflow name with HTML stays text", () =>
   withBoard((url) =>
     Effect.gen(function* () {

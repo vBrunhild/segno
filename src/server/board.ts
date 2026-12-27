@@ -9,6 +9,8 @@ import * as html from "../board/index.html" with { type: "text" };
 import * as main from "../board/main.ts" with { type: "text" };
 import * as requests from "../board/requests.ts" with { type: "text" };
 import * as runList from "../board/run-list.ts" with { type: "text" };
+import * as runPage from "../board/run-page.ts" with { type: "text" };
+import * as timeline from "../board/timeline.ts" with { type: "text" };
 
 const textOf = (module: unknown) => (module as { default: string }).default;
 
@@ -38,6 +40,8 @@ const bundle = Effect.promise(async () => {
       "/board/format.ts": textOf(format),
       "/board/requests.ts": textOf(requests),
       "/board/run-list.ts": textOf(runList),
+      "/board/run-page.ts": textOf(runPage),
+      "/board/timeline.ts": textOf(timeline),
     },
     target: "browser",
   });

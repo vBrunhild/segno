@@ -1,16 +1,33 @@
-import type { Run } from "../api.ts";
+import type { RunSummary } from "../api.ts";
 import { element, keyedList, link, type Row, setText } from "./dom.ts";
-import { formatCost, formatDollars, formatTime } from "./format.ts";
+import {
+  formatCost,
+  formatDollars,
+  formatDuration,
+  formatTime,
+  formatWaits,
+} from "./format.ts";
 import type { Page } from "./main.ts";
 
-type ListedRun = typeof Run.Encoded;
+type ListedRun = typeof RunSummary.Encoded;
 
 const UPDATE_EVERY = 2_000;
 
-const COLUMNS = ["Workflow", "Status", "Started", "Cost", "Limit"];
+const COLUMNS = [
+  "Workflow",
+  "Status",
+  "Waits for",
+  "Started",
+  "Duration",
+  "Cost",
+  "Limit",
+];
 
 function makeRow(run: ListedRun): Row<ListedRun> {
   const status = element("td");
+  const waits = element("td");
+  waits.className = "lines";
+  const duration = element("td");
   const cost = element("td");
   const costLimit = element("td");
 
@@ -19,12 +36,16 @@ function makeRow(run: ListedRun): Row<ListedRun> {
       "tr",
       element("td", link(`#/runs/${run.id}`, run.workflow)),
       status,
+      waits,
       element("td", formatTime(run.createdAt)),
+      duration,
       cost,
       costLimit,
     ),
     update: (current) => {
       setText(status, current.status);
+      setText(waits, formatWaits(current));
+      setText(duration, formatDuration(current.createdAt, current.endedAt));
       setText(cost, formatCost(current));
       setText(costLimit, formatDollars(current.costLimit));
     },

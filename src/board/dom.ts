@@ -46,19 +46,22 @@ export function keyedList<Item>(
       rows.delete(key);
     }
 
-    for (const [index, item] of items.entries()) {
+    let next = parent.firstElementChild;
+    for (const item of items) {
       const key = options.keyOf(item);
       const known = rows.get(key);
       const row = known ?? options.makeRow(item);
       rows.set(key, row);
       row.update(item);
 
-      const place = parent.children[index] ?? null;
-      if (place === row.element) continue;
+      if (next === row.element) {
+        next = next.nextElementSibling;
+        continue;
+      }
 
       // `insertBefore` would remove the focus from an element that is already on the page.
-      if (known === undefined) parent.insertBefore(row.element, place);
-      else parent.moveBefore(row.element, place);
+      if (known === undefined) parent.insertBefore(row.element, next);
+      else parent.moveBefore(row.element, next);
     }
   };
 }
