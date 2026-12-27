@@ -2,6 +2,7 @@
 import { element, setText } from "./dom.ts";
 import { type Answer, get } from "./requests.ts";
 import { showRunList } from "./run-list.ts";
+import { showRunPage } from "./run-page.ts";
 
 export interface PageContext {
   readonly main: HTMLElement;
@@ -23,6 +24,12 @@ const main = document.querySelector("main")!;
 const notice = document.querySelector("#notice")!;
 
 let current = new AbortController();
+
+function pageFor(hash: string): Page {
+  const runId = /^#\/runs\/([\da-f-]{36})$/i.exec(hash)?.[1];
+
+  return runId === undefined ? showRunList : showRunPage(runId);
+}
 
 function showTokenForm(problem: string) {
   const input = element("input");
@@ -87,7 +94,7 @@ function openPage() {
     });
 
   setText(notice, "");
-  void showRunList({ main, ask, wait, signal });
+  void pageFor(location.hash)({ main, ask, wait, signal });
 }
 
 addEventListener("hashchange", openPage);

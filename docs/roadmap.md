@@ -26,7 +26,7 @@ A typical workflow prepares a checkout, asks a worker agent, runs the checks and
 | --- | --- |
 | Sandbox spike | First, because the result can change the design. See [Sandbox](#sandbox). |
 | Remove `kind` and the rules | A submission names its workflow. |
-| Run events | The start and end of each step, agent turns, tool calls, cost, logs and errors, in one table. The API sends new events to clients as they arrive. |
+| Run events | The start and end of each step, agent turns, tool calls, cost, logs and errors, in one table. A client asks the API for the events after a number. |
 | Telemetry | Time, tokens, CPU, memory and disk of each step. See [Telemetry](#telemetry). |
 | Live board and history | Shows runs in progress, the current step or tool and its duration, turns, cost, past runs and their conversations. |
 | CLI | `serve`, `submit`, `status`, `cancel`. |

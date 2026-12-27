@@ -16,6 +16,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CostLimit, RequestId } from "../api.ts";
+import { insertEvent } from "../run-events.ts";
 import { makeRegistry, registerWorkflow } from "../registry.ts";
 import {
   evaluate,
@@ -119,6 +120,31 @@ const openBoard = Effect.fn("openBoard")(function* (url: string) {
 
   return view;
 });
+
+/** Opens the page of a run that has the status `running`. */
+const openRunningRun = Effect.fn("openRunningRun")(function* (url: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const run = yield* submit("First");
+  yield* sql`UPDATE runs SET status = 'running' WHERE id = ${run.id}`;
+  const view = yield* openBoard(`${url}/#/runs/${run.id}`);
+  yield* waitForText(view, "running");
+
+  return { run, view };
+});
+
+/** The text of each row in the section with this title. */
+const rowsOf = (view: Bun.WebView, title: string) =>
+  evaluate<ReadonlyArray<string>>(
+    view,
+    `[...document.querySelectorAll('section')]
+      .filter((section) => !section.hidden && section.querySelector('h2').textContent === ${JSON.stringify(title)})
+      .flatMap((section) => [...section.querySelectorAll('tbody tr')].map((row) => row.innerText))`,
+  );
+
+const stepStarted = (step: string) => ({ _tag: "StepStarted", step }) as const;
+
+const stepEnded = (step: string, failure: string | null = null) =>
+  ({ _tag: "StepEnded", step, failure }) as const;
 
 /** Hostile text stays text. */
 const expectNoHtml = Effect.fn("expectNoHtml")(function* (view: Bun.WebView) {
@@ -270,6 +296,119 @@ test("a workflow name with HTML stays text", () =>
       yield* submit(HOSTILE);
 
       yield* expectNoHtml(yield* openBoard(url));
+    }),
+  ));
+
+test("the page of a run follows its steps", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { run, view } = yield* openRunningRun(url);
+
+      yield* insertEvent(run.id, stepStarted("build"));
+      yield* waitForText(view, "Step build");
+      const [before] = yield* rowsOf(view, "Now");
+      yield* Effect.sleep("2500 millis");
+      const [after] = yield* rowsOf(view, "Now");
+      expect(after).toContain("Step build");
+      expect(after).not.toBe(before);
+
+      yield* insertEvent(run.id, stepEnded("build"));
+      yield* waitForText(view, "done");
+      expect(yield* rowsOf(view, "Now")).toEqual([]);
+
+      yield* insertEvent(run.id, stepStarted("test"));
+      yield* waitForText(view, "Step test");
+      yield* Effect.gen(function* () {
+        yield* insertEvent(run.id, {
+          _tag: "Ended",
+          status: "succeeded",
+          failure: null,
+        });
+        yield* sql`UPDATE runs SET status = 'succeeded', result = '{"pages": 3}', ended_at = now() WHERE id = ${run.id}`;
+      }).pipe(sql.withTransaction);
+      yield* waitForText(view, '"pages": 3');
+      expect(yield* rowsOf(view, "Now")).toEqual([]);
+      expect(yield* rowsOf(view, "History")).toEqual([
+        expect.stringMatching(/^Step build\tdone/),
+        expect.stringMatching(/^Step test\tinterrupted/),
+      ]);
+
+      const countRequests = evaluate<number>(
+        view,
+        "performance.getEntriesByType('resource').length",
+      );
+      const requests = yield* countRequests;
+      yield* Effect.sleep("2500 millis");
+      expect(yield* countRequests).toBe(requests);
+    }),
+  ));
+
+test("a run with many events shows each activity once", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const run = yield* submit("First");
+      yield* sql`
+        INSERT INTO run_events (run_id, number, event)
+        SELECT ${run.id}, number, json_build_object('_tag', 'StepStarted', 'step', 'step-' || number)
+        FROM generate_series(1, 2500) AS number
+      `;
+      yield* sql`UPDATE runs SET event_count = 2500 WHERE id = ${run.id}`;
+
+      const view = yield* openBoard(`${url}/#/runs/${run.id}`);
+      yield* waitForText(view, "step-2500");
+      expect(yield* rowsOf(view, "Now")).toHaveLength(2_500);
+    }),
+  ));
+
+test("the page of a run shows the events of a lost connection once", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const { run, view } = yield* openRunningRun(url);
+      yield* insertEvent(run.id, stepStarted("build"));
+      yield* waitForText(view, "Step build");
+
+      yield* setOffline(view, true);
+      yield* waitForText(view, "No connection to the server");
+      yield* insertEvent(run.id, stepEnded("build"));
+      yield* insertEvent(run.id, stepStarted("test"));
+      yield* setOffline(view, false);
+      yield* waitForText(view, "Step test");
+
+      expect(yield* rowsOf(view, "History")).toHaveLength(1);
+      expect(yield* rowsOf(view, "Now")).toHaveLength(1);
+    }),
+  ));
+
+test("a failure and a log with HTML stay text", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { run, view } = yield* openRunningRun(url);
+      yield* insertEvent(run.id, {
+        _tag: "LogWritten",
+        level: "ERROR",
+        message: HOSTILE,
+        annotations: { [HOSTILE]: HOSTILE },
+      });
+      yield* expectNoHtml(view);
+
+      yield* sql`UPDATE runs SET status = 'failed', failure = ${`The end: ${HOSTILE}`}, ended_at = now() WHERE id = ${run.id}`;
+      yield* waitForText(view, `The end: ${HOSTILE}`);
+      yield* expectNoHtml(view);
+    }),
+  ));
+
+test("a run that does not exist has a link to all runs", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      yield* submit("First");
+      const view = yield* openBoard(`${url}/#/runs/${crypto.randomUUID()}`);
+      yield* waitForText(view, "This run does not exist");
+
+      yield* Effect.promise(() => view.click("main a"));
+      yield* waitForText(view, "First");
     }),
   ));
 

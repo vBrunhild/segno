@@ -12,8 +12,8 @@ blocked_by:
 
 The user must be able to see what a run does. Ready before the first real workflow runs.
 
-- [ ] Send new run events to clients as they arrive
-- [ ] Runs in progress: step or tool, its duration, turns, cost
+- [x] Clients ask for new run events after a number
+- [x] Runs in progress: step or tool, its duration, turns, cost
 - [ ] Past runs: result, steps, cost and the conversation of each agent
 - [x] Decide with the user: web page or terminal
 - [ ] Approve, cancel and raise the cost limit from the page, each with a confirmation that shows only facts from Segno
