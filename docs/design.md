@@ -545,6 +545,7 @@ The server has a web page for the owner. It shows what each run does and did.
 - The page asks the API again a short time after each answer. It does not use a stream, because the same request also continues after a lost connection or a restart of the server. Without an open page there are no requests.
 - The page of a run shows its steps, requests and tools as activities. If the worker crashes, starts again, or the run suspends or ends, no end arrives for a running activity. The page then shows it as interrupted, without a duration.
 - The page shows the conversation of each agent. The API builds it from the saved steps, so a conversation is also there after the run ended. A part in an unknown format appears as JSON.
+- On the page of a run, the owner can approve, raise the cost limit and cancel. Each action needs a confirmation. It shows the workflow, the run, its status, its cost and its limit, and never text from an agent.
 - The owner types the token into the page once. The browser keeps it in `localStorage`, and the page sends it as a bearer token. A cookie is not safe here, because browsers send it to all ports of `127.0.0.1`.
 - All text from the API enters the page as text and never as HTML. The page has no links from this text. The content security policy of the page allows only its own files and requires trusted types.
 - The server builds the script when it starts, from text that is part of the program. There is no build step and no package for the page.

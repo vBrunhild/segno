@@ -3,6 +3,7 @@ import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 // TypeScript ignores the attribute and sees the type of the module.
 import * as css from "../board/board.css" with { type: "text" };
+import * as actions from "../board/actions.ts" with { type: "text" };
 import * as conversations from "../board/conversations.ts" with { type: "text" };
 import * as dom from "../board/dom.ts" with { type: "text" };
 import * as format from "../board/format.ts" with { type: "text" };
@@ -37,6 +38,7 @@ const bundle = Effect.promise(async () => {
     entrypoints: ["/board/main.ts"],
     files: {
       "/board/main.ts": textOf(main),
+      "/board/actions.ts": textOf(actions),
       "/board/conversations.ts": textOf(conversations),
       "/board/dom.ts": textOf(dom),
       "/board/format.ts": textOf(format),

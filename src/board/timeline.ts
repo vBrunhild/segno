@@ -35,6 +35,7 @@ export interface Timeline {
   readonly activities: ReadonlyArray<Activity>;
   readonly problems: ReadonlyArray<Problem>;
   readonly turns: number;
+  readonly isCancelRequested: boolean;
 
   /** In the order of their first request. */
   readonly asks: ReadonlyArray<Ask>;
@@ -47,6 +48,7 @@ export const emptyTimeline: Timeline = {
   activities: [],
   problems: [],
   turns: 0,
+  isCancelRequested: false,
   asks: [],
   runningByKey: new Map(),
   turnKeys: new Set(),
@@ -85,6 +87,7 @@ export function addEvents(
   const asks = [...timeline.asks];
   const runningByKey = new Map(timeline.runningByKey);
   const turnKeys = new Set(timeline.turnKeys);
+  let { isCancelRequested } = timeline;
 
   const interrupt = (key: string) => {
     const index = runningByKey.get(key);
@@ -215,9 +218,12 @@ export function addEvents(
         break;
       }
 
+      case "CancelRequested":
+        isCancelRequested = true;
+        break;
+
       case "ApprovalRequested":
       case "ApprovalGiven":
-      case "CancelRequested":
       case "CostLimitReached":
       case "CostLimitChanged":
         break;
@@ -229,6 +235,7 @@ export function addEvents(
     activities,
     problems,
     turns: turnKeys.size,
+    isCancelRequested,
     asks,
     runningByKey,
     turnKeys,

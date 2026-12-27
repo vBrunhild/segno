@@ -1,4 +1,5 @@
 import type { Run, SavedRunEvent } from "../api.ts";
+import { makeActions } from "./actions.ts";
 import { makeConversations } from "./conversations.ts";
 import { element, keyedList, link, type Row, setText } from "./dom.ts";
 import {
@@ -149,11 +150,13 @@ function makeView(context: PageContext, first: ShownRun) {
     makeRow: makeActivityRow,
   });
   const conversations = makeConversations(context, first.id);
+  const actions = makeActions(context, first);
   const outcome = element("div");
 
   context.main.replaceChildren(
     element("h1", first.workflow),
     facts.element,
+    actions.element,
     outcome,
     now.element,
     problems.element,
@@ -163,7 +166,13 @@ function makeView(context: PageContext, first: ShownRun) {
   );
 
   return (run: ShownRun, timeline: Timeline) => {
-    facts.set("Status", run.status);
+    actions.update(run);
+    facts.set(
+      "Status",
+      run.endedAt === null && timeline.isCancelRequested
+        ? `${run.status}, cancel requested`
+        : run.status,
+    );
     facts.set("Waits for", formatWaits(run) || "nothing");
     facts.set("Started", formatTime(run.createdAt));
     facts.set("Duration", formatDuration(run.createdAt, run.endedAt));

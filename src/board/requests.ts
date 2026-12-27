@@ -3,27 +3,51 @@ export type Answer<Body> =
   | { readonly _tag: "Success"; readonly body: Body }
   | { readonly _tag: "Refused" }
   | { readonly _tag: "NotFound" }
+  | { readonly _tag: "Conflict" }
   | { readonly _tag: "NoConnection" };
 
-/** `Body` is not checked, because the server that sent this page also sends the answer. */
-export async function get<Body>(options: {
+interface Request {
   readonly path: string;
   readonly token: string;
   readonly signal: AbortSignal;
-}): Promise<Answer<Body>> {
-  const { path, token, signal } = options;
+}
 
+async function request<Body>(
+  { path, token, signal }: Request,
+  options: {
+    readonly init: RequestInit;
+    readonly readBody: (response: Response) => Promise<Body>;
+  },
+): Promise<Answer<Body>> {
   try {
     const response = await fetch(path, {
-      headers: { authorization: `Bearer ${token}` },
+      ...options.init,
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
       signal,
     });
     if (response.status === 401) return { _tag: "Refused" };
     if (response.status === 404) return { _tag: "NotFound" };
+    if (response.status === 409) return { _tag: "Conflict" };
     if (!response.ok) return { _tag: "NoConnection" };
 
-    return { _tag: "Success", body: (await response.json()) as Body };
+    return { _tag: "Success", body: await options.readBody(response) };
   } catch {
     return { _tag: "NoConnection" };
   }
 }
+
+/** `Body` is not checked, because the server that sent this page also sends the answer. */
+export const get = <Body>(options: Request) =>
+  request(options, {
+    init: {},
+    readBody: async (response) => (await response.json()) as Body,
+  });
+
+export const post = (options: Request, payload: unknown) =>
+  request<void>(options, {
+    init: { method: "POST", body: JSON.stringify(payload) },
+    readBody: async () => {},
+  });

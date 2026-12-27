@@ -1,6 +1,6 @@
 /** The page in the browser. It uses no code from Effect and only types from `src/api.ts`. */
 import { element, setText } from "./dom.ts";
-import { type Answer, get } from "./requests.ts";
+import { type Answer, get, post } from "./requests.ts";
 import { showRunList } from "./run-list.ts";
 import { showRunPage } from "./run-page.ts";
 
@@ -9,6 +9,7 @@ export interface PageContext {
 
   /** Shows a lost connection and a refused token to the owner. */
   readonly ask: <Body>(path: string) => Promise<Answer<Body>>;
+  readonly send: (path: string, payload: unknown) => Promise<Answer<void>>;
   readonly wait: (milliseconds: number) => Promise<void>;
 
   /** Aborted when the owner opens another page. */
@@ -66,8 +67,7 @@ function openPage() {
     return;
   }
 
-  const ask = async <Body>(path: string) => {
-    const answer = await get<Body>({ path, token, signal });
+  const showProblem = <Body>(answer: Answer<Body>) => {
     if (signal.aborted) return answer;
 
     if (answer._tag === "Refused") {
@@ -84,6 +84,12 @@ function openPage() {
     return answer;
   };
 
+  const ask = async <Body>(path: string) =>
+    showProblem(await get<Body>({ path, token, signal }));
+
+  const send = async (path: string, payload: unknown) =>
+    showProblem(await post({ path, token, signal }, payload));
+
   const wait = (milliseconds: number) =>
     new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, milliseconds);
@@ -94,7 +100,7 @@ function openPage() {
     });
 
   setText(notice, "");
-  void pageFor(location.hash)({ main, ask, wait, signal });
+  void pageFor(location.hash)({ main, ask, send, wait, signal });
 }
 
 addEventListener("hashchange", openPage);

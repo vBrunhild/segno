@@ -6,6 +6,7 @@ import {
   Layer,
   Redacted,
   References,
+  Schedule,
   Schema,
   type Scope,
 } from "effect";
@@ -445,6 +446,117 @@ test("the page shows the conversation of an agent", () =>
       expect(
         yield* evaluate<string>(view, "document.body.innerText"),
       ).toContain("I read the page.");
+    }),
+  ));
+
+const clickButton = (view: Bun.WebView, title: string, parent = "main") =>
+  evaluate<void>(
+    view,
+    `[...document.querySelectorAll('${parent} button')].find((button) => button.textContent === ${JSON.stringify(title)}).click()`,
+  );
+
+const dialogText = (view: Bun.WebView) =>
+  evaluate<string | null>(
+    view,
+    "document.querySelector('dialog')?.innerText ?? null",
+  );
+
+const waitForNoDialog = (view: Bun.WebView) =>
+  dialogText(view).pipe(
+    Effect.repeat({
+      until: (text) => text === null,
+      schedule: Schedule.spaced("50 millis"),
+    }),
+    Effect.timeout("10 seconds"),
+  );
+
+test("the owner approves from the page after a confirmation", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { run, view } = yield* openRunningRun(url);
+      yield* sql`INSERT INTO approvals (run_id, name) VALUES (${run.id}, ${HOSTILE})`;
+      const isGiven = sql`SELECT 1 FROM approvals WHERE run_id = ${run.id} AND given_at IS NOT NULL`;
+      const title = `Approve ${HOSTILE}`;
+      yield* waitForText(view, title);
+
+      yield* clickButton(view, title, ".actions");
+      expect(yield* dialogText(view)).toContain(run.id);
+      yield* expectNoHtml(view);
+      yield* clickButton(view, "Back", "dialog");
+      yield* waitForNoDialog(view);
+      expect(yield* isGiven).toHaveLength(0);
+
+      yield* clickButton(view, title, ".actions");
+      yield* clickButton(view, title, "dialog");
+      yield* waitForNoDialog(view);
+      expect(yield* isGiven).toHaveLength(1);
+    }),
+  ));
+
+test("the owner can only raise the cost limit", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      const { run, view } = yield* openRunningRun(url);
+      const typeLimit = (limit: string) =>
+        Effect.promise(async () => {
+          await view.click("dialog input");
+          await view.type(limit);
+          await view.press("Enter");
+        });
+      const limit = client.runs
+        .get({ params: { id: run.id } })
+        .pipe(Effect.map(({ costLimit }) => Number(costLimit)));
+
+      yield* clickButton(view, "Raise the cost limit", ".actions");
+      yield* typeLimit("5");
+      yield* Effect.sleep("500 millis");
+      expect(yield* dialogText(view)).not.toBeNull();
+      expect(yield* limit).toBe(5);
+
+      yield* typeLimit(".5");
+      yield* waitForNoDialog(view);
+      expect(yield* limit).toBe(5.5);
+      yield* waitForText(view, "$5.50");
+    }),
+  ));
+
+test("the owner cancels from the page, also after a lost connection", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const { view } = yield* openRunningRun(url);
+      yield* clickButton(view, "Cancel the run", ".actions");
+
+      yield* setOffline(view, true);
+      yield* clickButton(view, "Cancel the run", "dialog");
+      yield* waitForText(view, "You can safely try again");
+      yield* setOffline(view, false);
+
+      yield* clickButton(view, "Cancel the run", "dialog");
+      yield* waitForNoDialog(view);
+      yield* waitForText(view, "running, cancel requested");
+    }),
+  ));
+
+test("an ended run refuses a change and has no buttons", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { run, view } = yield* openRunningRun(url);
+      yield* clickButton(view, "Cancel the run", ".actions");
+      yield* sql`UPDATE runs SET status = 'failed', failure = 'The end', ended_at = now() WHERE id = ${run.id}`;
+
+      yield* clickButton(view, "Cancel the run", "dialog");
+      yield* waitForText(view, "The run has ended");
+      yield* clickButton(view, "Back", "dialog");
+      yield* waitForText(view, "The end");
+      expect(
+        yield* evaluate<boolean>(
+          view,
+          "document.querySelector('.actions').checkVisibility()",
+        ),
+      ).toBe(false);
     }),
   ));
 
