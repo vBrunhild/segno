@@ -15,7 +15,7 @@ import { Workflow } from "effect/workflow";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CostLimit, RequestId } from "../api.ts";
+import { CostLimit, RequestId, type RunId } from "../api.ts";
 import { insertEvent } from "../run-events.ts";
 import { makeRegistry, registerWorkflow } from "../registry.ts";
 import {
@@ -140,6 +140,29 @@ const rowsOf = (view: Bun.WebView, title: string) =>
       .filter((section) => !section.hidden && section.querySelector('h2').textContent === ${JSON.stringify(title)})
       .flatMap((section) => [...section.querySelectorAll('tbody tr')].map((row) => row.innerText))`,
   );
+
+/** Saves a step as the engine does. */
+const saveStep = Effect.fn("saveStep")(function* (
+  runId: RunId,
+  name: string,
+  value: unknown,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const message = JSON.stringify({ name, attempt: 1 });
+  const reply = JSON.stringify({
+    _tag: "Success",
+    value: { _tag: "Complete", exit: { _tag: "Success", value } },
+  });
+
+  yield* sql`
+    WITH next AS (SELECT count(*) + 1 AS id FROM runs_v1_messages), message AS (
+      INSERT INTO runs_v1_messages (id, request_id, shard_id, entity_type, entity_id, kind, tag, payload)
+      SELECT id, id, 'shard', 'Workflow/First', ${runId}, 0, 'activity', ${message} FROM next
+    )
+    INSERT INTO runs_v1_replies (id, request_id, kind, payload)
+    SELECT id, id, 0, ${reply} FROM next
+  `;
+});
 
 const stepStarted = (step: string) => ({ _tag: "StepStarted", step }) as const;
 
@@ -378,6 +401,50 @@ test("the page of a run shows the events of a lost connection once", () =>
 
       expect(yield* rowsOf(view, "History")).toHaveLength(1);
       expect(yield* rowsOf(view, "Now")).toHaveLength(1);
+    }),
+  ));
+
+test("the page shows the conversation of an agent", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const { run, view } = yield* openRunningRun(url);
+      yield* saveStep(run.id, "agent/worker/fix #1/prompt", "Fix the page.");
+      yield* saveStep(run.id, "agent/worker/fix #1/1/request", {
+        prompt: {
+          content: [
+            {
+              role: "assistant",
+              content: [
+                { type: "text", text: "I read the page." },
+                { type: "tool-call", name: "look", params: { at: "a.ts" } },
+              ],
+            },
+          ],
+        },
+      });
+      yield* saveStep(run.id, "agent/worker/fix #1/1/tool/0", {
+        isFailure: false,
+        result: HOSTILE,
+      });
+      yield* insertEvent(run.id, {
+        _tag: "RequestStarted",
+        agent: "worker",
+        ask: "fix #1",
+        turn: 1,
+        model: "model-a",
+      });
+
+      yield* waitForText(view, "worker / fix #1");
+      yield* Effect.promise(() => view.click("summary"));
+      yield* waitForText(view, "Fix the page.");
+      yield* waitForText(view, "I read the page.");
+      yield* waitForText(view, '"at": "a.ts"');
+      yield* expectNoHtml(view);
+
+      yield* Effect.sleep("2500 millis");
+      expect(
+        yield* evaluate<string>(view, "document.body.innerText"),
+      ).toContain("I read the page.");
     }),
   ));
 

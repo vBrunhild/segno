@@ -19,6 +19,7 @@ import { ProcessWorker, retryOrStop } from "./process-worker-service.ts";
 /** Change the version if an Effect upgrade changes the tables. */
 const TABLES = { prefix: "runs_v1" };
 const MESSAGES = `${TABLES.prefix}_messages`;
+const REPLIES = `${TABLES.prefix}_replies`;
 
 /** Creates the tables for steps and signals. */
 export const engineTablesLayer = SqlMessageStorage.layerMigrations(TABLES);
@@ -106,4 +107,23 @@ export const selectRunsWithWork = (sql: SqlClient.SqlClient) => sql`
 export const selectSavedSteps = (sql: SqlClient.SqlClient, runId: RunId) => sql`
   SELECT count(*)::int FROM ${sql(MESSAGES)}
   WHERE entity_id = ${runId} AND tag = 'activity' AND processed
+`;
+
+/**
+ * The steps with a reply whose name starts with the prefix, oldest first. Reads private tables of
+ * Effect. A reply stays text, because Postgres cannot read JSON with a NUL character.
+ */
+export const selectStepReplies = (
+  sql: SqlClient.SqlClient,
+  run: { readonly id: RunId; readonly workflow: string },
+  prefix: string,
+) => sql`
+  SELECT message.payload::json->>'name' AS name, reply.payload AS reply
+  FROM ${sql(MESSAGES)} AS message
+  JOIN ${sql(REPLIES)} AS reply ON reply.request_id = message.request_id
+  WHERE message.entity_type = ${`Workflow/${run.workflow}`}
+    AND message.entity_id = ${run.id}
+    AND message.tag = 'activity'
+    AND starts_with(message.payload::json->>'name', ${prefix})
+  ORDER BY reply.id
 `;

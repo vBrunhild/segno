@@ -133,6 +133,37 @@ export const SavedRunEvent = Schema.Struct({
 });
 export type SavedRunEvent = typeof SavedRunEvent.Type;
 
+export const ConversationPart = Schema.TaggedUnion({
+  Text: { text: Schema.String },
+  Reasoning: { text: Schema.String },
+
+  /** The result is null if Segno did not save one, for example for the call `answer`. */
+  ToolCall: {
+    tool: Schema.String,
+    params: Schema.Json,
+    result: Schema.NullOr(
+      Schema.Struct({ isFailure: Schema.Boolean, value: Schema.Json }),
+    ),
+  },
+
+  /** A part in a format that this version of Segno does not know. */
+  Other: { value: Schema.Json },
+});
+export type ConversationPart = typeof ConversationPart.Type;
+
+/** What a workflow asked an agent with one `ask`, and what the agent did. */
+export const Conversation = Schema.Struct({
+  /** Null if the prompt was not saved. */
+  prompt: Schema.NullOr(Schema.String),
+  turns: Schema.Array(
+    Schema.Struct({
+      turn: Schema.Int,
+      parts: Schema.Array(ConversationPart),
+    }),
+  ),
+});
+export type Conversation = typeof Conversation.Type;
+
 export const Submission = Schema.Struct({
   /** A retry with the same ID returns the same run. */
   requestId: RequestId,
@@ -225,6 +256,12 @@ export class Api extends HttpApi.make("segno").add(
           ),
         },
         success: Schema.Array(SavedRunEvent),
+        error: RunNotFound,
+      }),
+      HttpApiEndpoint.get("conversation", "/:id/conversation", {
+        params: { id: RunId },
+        query: { agent: Schema.String, ask: Schema.String },
+        success: Conversation,
         error: RunNotFound,
       }),
       HttpApiEndpoint.post("approve", "/:id/approve", {

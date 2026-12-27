@@ -319,6 +319,7 @@ The conversation stays after an error. The workflow can continue it with another
 
 | Step | Saved data |
 | --- | --- |
+| Prompt of an `ask` | The prompt of the workflow |
 | Start of a tool call | The ID of the worker that started it |
 | Check of the cost limit | If the next request is allowed |
 | Model reply | The complete reply, the reason why it ended, the model, the tokens and the cost. Also the prices, if Segno calculated the cost |
@@ -543,6 +544,7 @@ The server has a web page for the owner. It shows what each run does and did.
 
 - The page asks the API again a short time after each answer. It does not use a stream, because the same request also continues after a lost connection or a restart of the server. Without an open page there are no requests.
 - The page of a run shows its steps, requests and tools as activities. If the worker crashes, starts again, or the run suspends or ends, no end arrives for a running activity. The page then shows it as interrupted, without a duration.
+- The page shows the conversation of each agent. The API builds it from the saved steps, so a conversation is also there after the run ended. A part in an unknown format appears as JSON.
 - The owner types the token into the page once. The browser keeps it in `localStorage`, and the page sends it as a bearer token. A cookie is not safe here, because browsers send it to all ports of `127.0.0.1`.
 - All text from the API enters the page as text and never as HTML. The page has no links from this text. The content security policy of the page allows only its own files and requires trusted types.
 - The server builds the script when it starts, from text that is part of the program. There is no build step and no package for the page.

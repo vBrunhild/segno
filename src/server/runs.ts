@@ -3,6 +3,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient, type Statement } from "effect/sql";
 import {
   ApprovalNotFound,
+  type Conversation,
   type CostLimit,
   type InvalidInput,
   type NoRuleForKind,
@@ -16,8 +17,10 @@ import {
   type Submission,
   type UnknownWorkflow,
 } from "../api.ts";
+import { selectStepReplies } from "../engine.ts";
 import type { RegisteredWorkflow, Registry } from "../registry.ts";
 import { insertEvent } from "../run-events.ts";
+import { conversationOf } from "./conversations.ts";
 import { sendApproval, sendCancel, sendLimitChanged } from "./messages.ts";
 
 const dates = {
@@ -48,6 +51,10 @@ const decodeChecks = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ name: Schema.String })),
 );
 
+const decodeStepReplies = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ name: Schema.String, reply: Schema.String })),
+);
+
 const decodeRuns = Effect.flatMap((rows: unknown) => decodeRunRows(rows));
 
 export class Runs extends Context.Service<
@@ -71,6 +78,13 @@ export class Runs extends Context.Service<
       id: RunId,
       after: number,
     ): Effect.Effect<ReadonlyArray<SavedRunEvent>, RunNotFound>;
+
+    /** Empty if the agent has no saved step with this `ask`. */
+    conversation(
+      id: RunId,
+      agent: string,
+      ask: string,
+    ): Effect.Effect<Conversation, RunNotFound>;
 
     approve(
       id: RunId,
@@ -211,6 +225,23 @@ export class Runs extends Context.Service<
               Effect.orDie,
             );
           }),
+
+          conversation: Effect.fn("Runs.conversation")(
+            function* (id, agent, ask) {
+              const { workflow } = yield* get(id);
+              const prefix = `agent/${agent}/${ask}/`;
+              const steps = yield* selectStepReplies(
+                sql,
+                { id, workflow },
+                prefix,
+              ).pipe(
+                Effect.flatMap((rows) => decodeStepReplies(rows)),
+                Effect.orDie,
+              );
+
+              return conversationOf(prefix, steps);
+            },
+          ),
 
           approve: Effect.fn("Runs.approve")(function* (id, approval) {
             const run = yield* getActive(id);

@@ -2,7 +2,7 @@ import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Effect, Layer, Option, Redacted, References, Schedule } from "effect";
-import type { HttpClient } from "effect/http";
+import { HttpClient } from "effect/http";
 import { SqlClient } from "effect/sql";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -176,6 +176,34 @@ const eventsOf = Effect.fn("eventsOf")(function* (id: RunId, after?: number) {
   );
   return saved.map(({ event }) => event);
 });
+
+const conversationOf = Effect.fn("conversationOf")(function* (
+  id: RunId,
+  agent = "sender",
+) {
+  const client = yield* connect(TOKEN);
+
+  return yield* client.runs.conversation({
+    params: { id },
+    query: { agent, ask: "work" },
+  });
+});
+
+const resultOfTool = (tool: string, value: string) => ({
+  _tag: "ToolCall",
+  tool,
+  params: {},
+  result: { isFailure: false, value },
+});
+
+const FIRST_TURN = {
+  turn: 1,
+  parts: [
+    resultOfTool("read", "read"),
+    resultOfTool("send", "sent"),
+    resultOfTool("put", "put"),
+  ],
+};
 
 const count = (lines: ReadonlyArray<string>, line: string) =>
   lines.filter((other) => other === line).length;
@@ -1144,4 +1172,80 @@ test(
       { costLimit: CostLimit.make(0.2) },
     ),
   30_000,
+);
+
+test(
+  "the conversation of an agent comes from its saved steps",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const { run } = yield* useAgent();
+
+        const conversation = yield* conversationOf(run.id);
+        expect<unknown>(conversation).toEqual({
+          prompt: "Begin.",
+          turns: [
+            FIRST_TURN,
+            {
+              turn: 2,
+              parts: [
+                {
+                  _tag: "ToolCall",
+                  tool: "answer",
+                  params: SENT,
+                  result: null,
+                },
+              ],
+            },
+          ],
+        });
+        expect(yield* conversationOf(run.id, "nobody")).toEqual({
+          prompt: null,
+          turns: [],
+        });
+
+        const unknown = RunId.make(crypto.randomUUID());
+        const error = yield* Effect.flip(conversationOf(unknown));
+        expect(error._tag).toBe("RunNotFound");
+        const path = `/runs/${run.id}/conversation?agent=sender&ask=work`;
+        expect((yield* HttpClient.get(path)).status).toBe(401);
+
+        const changed = yield* sql`
+          UPDATE runs_v1_replies AS reply
+          SET payload = replace(reply.payload, '"result":"read"', ${String.raw`"result":"a\u0000b"`})
+          FROM runs_v1_messages AS message
+          WHERE message.request_id = reply.request_id
+            AND message.payload::json->>'name' = 'agent/sender/work/1/tool/0'
+          RETURNING reply.id
+        `;
+        expect(changed).toHaveLength(1);
+        const { turns } = yield* conversationOf(run.id);
+        expect<unknown>(turns[0]?.parts[0]).toEqual(
+          resultOfTool("read", "a\0b"),
+        );
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "a run at its cost limit has the first turn of its conversation, also after a cancel",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const client = yield* connect(TOKEN);
+        const { id } = yield* submit("UseAgent");
+        yield* waitFor(id, "suspended", ...ended);
+
+        const firstTurn = { prompt: "Begin.", turns: [FIRST_TURN] };
+        expect<unknown>(yield* conversationOf(id)).toEqual(firstTurn);
+
+        yield* client.runs.cancel({ params: { id } });
+        yield* waitFor(id, ...ended);
+        expect<unknown>(yield* conversationOf(id)).toEqual(firstTurn);
+      }),
+      { costLimit: CostLimit.make(0.2) },
+    ),
+  20_000,
 );

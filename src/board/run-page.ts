@@ -1,4 +1,5 @@
 import type { Run, SavedRunEvent } from "../api.ts";
+import { makeConversations } from "./conversations.ts";
 import { element, keyedList, link, type Row, setText } from "./dom.ts";
 import {
   formatCost,
@@ -8,7 +9,7 @@ import {
   formatTime,
   formatWaits,
 } from "./format.ts";
-import type { Page } from "./main.ts";
+import type { Page, PageContext } from "./main.ts";
 import {
   type Activity,
   addEvents,
@@ -130,7 +131,7 @@ const jsonSection = (title: string, value: unknown) =>
 
 const ACTIVITY_COLUMNS = ["What", "State", "Started", "Duration", "Details"];
 
-function makeView(main: HTMLElement, first: ShownRun) {
+function makeView(context: PageContext, first: ShownRun) {
   const facts = makeFacts();
   const now = makeSection<Activity>({
     title: "Now",
@@ -147,15 +148,17 @@ function makeView(main: HTMLElement, first: ShownRun) {
     columns: ACTIVITY_COLUMNS,
     makeRow: makeActivityRow,
   });
+  const conversations = makeConversations(context, first.id);
   const outcome = element("div");
 
-  main.replaceChildren(
+  context.main.replaceChildren(
     element("h1", first.workflow),
     facts.element,
     outcome,
     now.element,
     problems.element,
     jsonSection("Input", first.input),
+    conversations.element,
     history.element,
   );
 
@@ -178,13 +181,15 @@ function makeView(main: HTMLElement, first: ShownRun) {
     const { activities } = timeline;
     now.update(activities.filter(({ state }) => state === "running"));
     problems.update(timeline.problems);
+    conversations.update(timeline.asks);
     history.update(activities.filter(({ state }) => state !== "running"));
   };
 }
 
 export const showRunPage =
   (id: string): Page =>
-  async ({ main, ask, wait, signal }) => {
+  async (context) => {
+    const { main, ask, wait, signal } = context;
     let run: ShownRun | undefined;
     let timeline = emptyTimeline;
     let update: ReturnType<typeof makeView> | undefined;
@@ -222,7 +227,7 @@ export const showRunPage =
       if (signal.aborted) return;
 
       if (run !== undefined) {
-        update ??= makeView(main, run);
+        update ??= makeView(context, run);
         update(run, timeline);
 
         if (isComplete && run.endedAt !== null) return;

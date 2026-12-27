@@ -527,7 +527,13 @@ export function make<
         .slice(0, 32);
       const conversation = { model, thinking, promptCache, sessionId };
 
-      transcript.addRequest([prompt, HOW_TO_END].join("\n\n"));
+      const savedPrompt = yield* Activity.make({
+        name: `agent/${agent}/${name}/prompt`,
+        success: Schema.String,
+        execute: Effect.succeed(prompt),
+      }).pipe(Effect.uninterruptible);
+
+      transcript.addRequest([savedPrompt, HOW_TO_END].join("\n\n"));
       let wasCutOff = false;
 
       for (let number = 1; number <= maxTurns; number++) {
