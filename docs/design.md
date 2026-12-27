@@ -266,7 +266,7 @@ The idea and parts of the instructions come from the kernel of [billion-context]
 | `compress` | Folds one or more ranges of turns. Each range has a first turn, a last turn and a summary. |
 | `restore` | Returns the original text of folded turns as a tool result. The turns stay folded. |
 
-Segno adds both tools to each agent. It numbers the turns of a conversation, and the agent sees the number of each turn.
+Segno adds both tools to each agent. It numbers the turns of a conversation over all `ask` calls. The agent sees the number at the end of each tool result, such as `[Turn 4]`. Run events and step names have their own number, which starts again for each `ask`.
 
 A fold works like this:
 
@@ -281,9 +281,15 @@ Code enforces these limits:
 
 - A fold contains whole turns. A tool call and its result stay together.
 - The requests of the workflow always stay in full. The last three turns also stay.
-- A range has at least 5,000 tokens, and its summary is shorter than the range.
-- A range that contains a turn with an earlier summary replaces that summary. The new summary must include what is still important.
+- A range has at least 5,000 tokens that are not folded yet, and its summary is shorter than them.
+- A range contains all of an earlier fold or nothing of it. If it contains the fold, the new note replaces the earlier one.
 - If one range is not valid, Segno folds nothing, and the agent gets the reason.
+
+The size of a turn is an estimate: the output tokens that the provider reported, plus one token for each 4 characters of the results and of Segno's messages. The provider does not report the size of a single result.
+
+A summary is part of a turn, so a later range can also contain it. The new summary must then include what is still important. If the range contains only the turn with the summary, the earlier note stays and names that turn, and a second note names the turn with the new summary.
+
+The agent can call `compress` beside other tools. The fold also holds beside an `answer`, which Segno refuses as always. A cut-off reply folds nothing.
 
 The summary stays in the `compress` call of the agent. It is not sent twice, and text from a file or a website never looks like a request of the workflow.
 

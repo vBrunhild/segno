@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
 import { RunEvents } from "../run-events.ts";
 import { BASH, bashFor, type Checkout, withRestartNote } from "./bash.ts";
+import { compactionTools, makeTranscript } from "./compaction.ts";
 import {
   type ConversationOptions,
   isConversationTooLong,
@@ -69,7 +70,7 @@ export const AskError = Schema.Union([
 export type AskError = typeof AskError.Type;
 
 const ANSWER = "answer";
-const RESERVED_NAMES = [ANSWER, BASH];
+const RESERVED_NAMES = [ANSWER, BASH, ...Object.keys(compactionTools)];
 
 const REPLY_LIMIT = Duration.minutes(10);
 /** Before the second send and each later one. */
@@ -386,46 +387,41 @@ const runTool = Effect.fn("Agent.runTool")(function* (
   }).pipe(Effect.uninterruptible);
 });
 
-/** The results have the order of the calls. */
+/** Segno answers these calls itself, without a step. */
+const isForSegno = ({ name }: Prompt.ToolCallPart) =>
+  name === ANSWER || Object.hasOwn(compactionTools, name);
+
+/** Runs the calls that are not for Segno. Each output has the index of its call. */
 const runTools = Effect.fn("Agent.runTools")(function* (
   turn: Turn,
   calls: ReadonlyArray<Prompt.ToolCallPart>,
   toolkit: AgentTools,
   checkout: Checkout | undefined,
 ) {
-  const canRunInParallel = calls
-    .filter(({ name }) => name !== ANSWER)
-    .every(({ name }) => isReadonly(findTool(toolkit, name)));
+  const toRun = calls
+    .map((call, index) => ({ call, index }))
+    .filter(({ call }) => !isForSegno(call));
+  const canRunInParallel = toRun.every(({ call }) =>
+    isReadonly(findTool(toolkit, call.name)),
+  );
 
-  return yield* Effect.forEach(
-    calls,
-    (call, index) =>
-      call.name === ANSWER
-        ? Effect.succeed(failure(ANSWER_REFUSED))
-        : runTool(turn, index, call, toolkit, checkout),
+  const outputs = yield* Effect.forEach(
+    toRun,
+    ({ call, index }) =>
+      runTool(turn, index, call, toolkit, checkout).pipe(
+        Effect.map((output) => [index, output] as const),
+      ),
     { concurrency: canRunInParallel ? "unbounded" : 1 },
   );
+
+  return new Map(outputs);
 });
 
-const userMessage = (text: string) =>
-  Prompt.userMessage({ content: [Prompt.textPart({ text })] });
-
-const toolMessage = (
-  calls: ReadonlyArray<Prompt.ToolCallPart>,
-  outputs: ReadonlyArray<ToolOutput>,
-) =>
-  Prompt.toolMessage({
-    content: outputs.map((output, index) => {
-      const { id, name } = calls[index]!;
-
-      return Prompt.toolResultPart({
-        id,
-        name,
-        ...output,
-        providerExecuted: false,
-      });
-    }),
-  });
+const toolResult = (
+  { id, name }: Prompt.ToolCallPart,
+  output: ToolOutput,
+): Prompt.ToolResultPart =>
+  Prompt.toolResultPart({ id, name, ...output, providerExecuted: false });
 
 const toolCallsOf = (reply: Prompt.Prompt) =>
   reply.content.flatMap((message) =>
@@ -499,15 +495,22 @@ export function make<
             (yield* bashFor(checkout)) as unknown as AgentTools,
           );
     const offered: Toolkit.WithHandler<{}> = {
-      tools: { ...toolkit.tools, [ANSWER]: answerTool },
+      tools: { ...toolkit.tools, ...compactionTools, [ANSWER]: answerTool },
       handle: () => Effect.die(new Error("A request must not run a tool")),
     };
 
     const oneAsk = yield* Semaphore.make(1);
-    let messages: ReadonlyArray<Prompt.Message> = [
-      Prompt.systemMessage({ content: instructions }),
-    ];
+    const transcript = makeTranscript(instructions);
     let sessionId: string | undefined;
+
+    const outputForSegno = ({ name, params }: Prompt.ToolCallPart) => {
+      if (name === ANSWER) return failure(ANSWER_REFUSED);
+
+      const folded = transcript.compress(params);
+      return Result.isSuccess(folded)
+        ? { isFailure: false, result: folded.success }
+        : failure(folded.failure);
+    };
 
     const answerOf = Effect.fn("Agent.ask")(function* (
       name: string,
@@ -520,7 +523,7 @@ export function make<
         .slice(0, 32);
       const conversation = { model, thinking, promptCache, sessionId };
 
-      messages = [...messages, userMessage([prompt, HOW_TO_END].join("\n\n"))];
+      transcript.addRequest([prompt, HOW_TO_END].join("\n\n"));
       let wasCutOff = false;
 
       for (let number = 1; number <= maxTurns; number++) {
@@ -528,7 +531,7 @@ export function make<
         const reply = yield* sendRequest({
           turn,
           conversation,
-          messages,
+          messages: transcript.messages(),
           toolkit: offered,
         });
 
@@ -539,19 +542,19 @@ export function make<
           if (wasCutOff) return yield* new ReplyCutOff({ agent });
 
           wasCutOff = true;
-          messages = [...messages, userMessage(CUT_OFF)];
+          transcript.addTurn({ reply: null, results: [], note: CUT_OFF });
           continue;
         }
         wasCutOff = false;
 
+        const finished = {
+          messages: reply.prompt.content,
+          outputTokens: reply.usage.outputTokens.total ?? 0,
+        };
         const calls = toolCallsOf(reply.prompt);
         const [first] = calls;
         if (first === undefined) {
-          messages = [
-            ...messages,
-            ...reply.prompt.content,
-            userMessage(CONTINUE),
-          ];
+          transcript.addTurn({ reply: finished, results: [], note: CONTINUE });
           continue;
         }
 
@@ -561,21 +564,21 @@ export function make<
             ? { isFailure: false, result: "Segno accepted the answer." }
             : failure(answer.failure.message);
 
-          messages = [
-            ...messages,
-            ...reply.prompt.content,
-            toolMessage(calls, [result]),
-          ];
+          transcript.addTurn({
+            reply: finished,
+            results: [toolResult(first, result)],
+            note: null,
+          });
           if (Result.isSuccess(answer)) return answer.success;
           continue;
         }
 
         const outputs = yield* runTools(turn, calls, toolkit, checkout);
-        messages = [
-          ...messages,
-          ...reply.prompt.content,
-          toolMessage(calls, outputs),
-        ];
+        // Without a `yield*` until the turn is added, no interrupt leaves a fold without its summary.
+        const results = calls.map((call, index) =>
+          toolResult(call, outputs.get(index) ?? outputForSegno(call)),
+        );
+        transcript.addTurn({ reply: finished, results, note: null });
       }
 
       return yield* new TooManyTurns({ agent, maxTurns });

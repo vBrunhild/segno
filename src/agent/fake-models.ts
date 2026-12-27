@@ -48,8 +48,9 @@ export const fakeReply = (options: {
   }>;
   readonly finishReason?: Response.FinishReason;
   readonly cost?: number;
+  readonly outputTokens?: number;
 }): Array<Response.PartEncoded> => {
-  const { text, calls = [], cost = 0 } = options;
+  const { text, calls = [], cost = 0, outputTokens = 5 } = options;
   const finishReason =
     options.finishReason ?? (calls.length > 0 ? "tool-calls" : "stop");
 
@@ -66,7 +67,7 @@ export const fakeReply = (options: {
       reason: finishReason,
       usage: {
         inputTokens: { uncached: 10, total: 60, cacheRead: 30, cacheWrite: 20 },
-        outputTokens: { total: 5 },
+        outputTokens: { total: outputTokens },
       },
       metadata: { segno: { cost } },
     },

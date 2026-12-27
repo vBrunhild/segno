@@ -194,8 +194,12 @@ test("only an agent with a checkout has bash", async () => {
     return [...models.requests[0]!.tools].sort();
   };
 
-  expect(await toolsWith()).toEqual(["answer"]);
-  expect(await toolsWith(fakeVm().checkout)).toEqual(["answer", "bash"]);
+  expect(await toolsWith()).toEqual(["answer", "compress"]);
+  expect(await toolsWith(fakeVm().checkout)).toEqual([
+    "answer",
+    "bash",
+    "compress",
+  ]);
 });
 
 describe("with the real guest program", () => {

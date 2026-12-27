@@ -172,6 +172,7 @@ describe("the answer", () => {
     expect([...models.requests[0]!.tools].sort()).toEqual([
       "answer",
       "change",
+      "compress",
       "look",
     ]);
   });
@@ -730,6 +731,7 @@ describe("tools", () => {
 
     expect(agentWith(Tool.make("answer"))).toThrow('"answer"');
     expect(agentWith(Tool.make("bash"))).toThrow('"bash"');
+    expect(agentWith(Tool.make("compress"))).toThrow('"compress"');
     expect(agentWith(Tool.make("pay", { needsApproval: true }))).toThrow(
       "approval",
     );
@@ -798,6 +800,341 @@ test("a resumed run repeats no saved request or tool", async () => {
   expect(messagesOf(after).slice(0, messagesOf(before).length)).toEqual([
     ...messagesOf(before),
   ]);
+});
+
+describe("compaction", () => {
+  const worker = Agent.make("worker", {
+    instructions: "Read a lot.",
+    tools: [look, change],
+    output: Schema.Struct({ count: Schema.Int }),
+    maxTurns: 40,
+  });
+
+  /** `look` returns as many tokens as its input says. */
+  const longLooks: Handlers = {
+    look: (tokens) => Effect.succeed("x".repeat(Number(tokens) * 4)),
+  };
+  const longLook = { calls: [lookAt("6000")] };
+  const looks = (count: number) =>
+    Array.from({ length: count }, () => longLook);
+
+  const compress = (
+    ...ranges: ReadonlyArray<readonly [number, number, string?]>
+  ) => ({
+    name: "compress",
+    params: {
+      ranges: ranges.map(([first, last, summary = "All is fine."]) => ({
+        first,
+        last,
+        summary,
+      })),
+    },
+  });
+
+  const asking = (...names: ReadonlyArray<string>): Body =>
+    Effect.gen(function* () {
+      const conversation = yield* worker.start({ model: "model-a" });
+      for (const name of names)
+        yield* conversation.ask({ name, prompt: `Prompt ${name}` });
+      return null;
+    }).pipe(Effect.orDie);
+
+  const turnOf = (message: Prompt.Message) =>
+    (message.options["segno"] as { turn: number } | undefined)?.turn;
+
+  /** Each message in short: its role, its text or the number of its turn. */
+  const shapeOf = (request: FakeRequest | undefined) =>
+    messagesOf(request).map((message) => {
+      if (message.role === "tool") return turnOf(message);
+      if (message.role !== "user") return message.role;
+
+      return message.content
+        .map((part) => (part.type === "text" ? part.text : part.type))
+        .join("")
+        .split("\n")[0];
+    });
+
+  const noteOf = (turns: string, summaryTurn: number) =>
+    `Segno folded ${turns}. The summary is in the call of \`compress\` in turn ${summaryTurn}.`;
+
+  const turns = (first: number, last: number) =>
+    Array.from({ length: last - first + 1 }, (_, index) => [
+      "assistant",
+      first + index,
+    ]).flat();
+
+  const expectPairs = (request: FakeRequest) => {
+    const calls = messagesOf(request).flatMap((message) =>
+      message.role === "assistant"
+        ? message.content.flatMap((part) =>
+            part.type === "tool-call" ? [part.id] : [],
+          )
+        : [],
+    );
+    const results = messagesOf(request).flatMap((message) =>
+      message.role === "tool"
+        ? message.content.flatMap((part) =>
+            part.type === "tool-result" ? [part.id] : [],
+          )
+        : [],
+    );
+
+    expect(results).toEqual(calls);
+  };
+
+  test("a note replaces the folded turns, and the rest stays", async () => {
+    const models = scripted(
+      ...looks(5),
+      { calls: [compress([1, 2, "Read both files."])] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    const before = messagesOf(models.requests[5]);
+    const after = messagesOf(models.requests[6]);
+    expect(shapeOf(models.requests[6])).toEqual([
+      "system",
+      "Prompt one",
+      noteOf("turns 1 to 2", 6),
+      ...turns(3, 6),
+    ]);
+    expect(after.slice(0, 2)).toEqual(before.slice(0, 2));
+    expect(after.slice(3, 9)).toEqual(before.slice(6));
+    expect(JSON.stringify(after).split("Read both files.")).toHaveLength(2);
+    expect(lastResults(models.requests[6])).toEqual([
+      {
+        name: "compress",
+        isFailure: false,
+        result: "Segno folded turns 1 to 2.",
+      },
+    ]);
+    for (const request of models.requests) expectPairs(request);
+  });
+
+  test("without a fold, each request begins with the one before it", async () => {
+    const models = scripted(...looks(2), { calls: [answer(1)] }, longLook, {
+      calls: [answer(1)],
+    });
+
+    await run(models.layer, asking("one", "two"), longLooks);
+
+    models.requests.slice(1).forEach((request, index) => {
+      const before = messagesOf(models.requests[index]);
+      expect(messagesOf(request).slice(0, before.length)).toEqual([...before]);
+    });
+    expect(shapeOf(models.requests[4])).toEqual([
+      "system",
+      "Prompt one",
+      ...turns(1, 3),
+      "Prompt two",
+      ...turns(4, 4),
+    ]);
+  });
+
+  test("a request of the workflow inside a fold stays", async () => {
+    const models = scripted(
+      ...looks(3),
+      { calls: [answer(1)] },
+      ...looks(3),
+      { calls: [compress([1, 4])] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one", "two"), longLooks);
+
+    expect(shapeOf(models.requests[8])).toEqual([
+      "system",
+      "Prompt one",
+      noteOf("turns 1 to 4", 8),
+      "Prompt two",
+      ...turns(5, 8),
+    ]);
+  });
+
+  test.each([
+    ["no range", [], "list of ranges is empty"],
+    ["a wrong order", [[2, 1]], "first turn 2 is after 1"],
+    ["a turn before the first", [[0, 1]], "turns from 1 to 2"],
+    ["a recent turn", [[1, 3]], "turns from 1 to 2"],
+    [
+      "an overlap",
+      [
+        [1, 2],
+        [2, 2],
+      ],
+      "overlap",
+    ],
+    ["an empty summary", [[1, 2, " "]], "is empty"],
+    ["a long summary", [[1, 1, "x".repeat(25_000)]], "must be shorter"],
+    [
+      "one valid range",
+      [
+        [1, 1],
+        [3, 3],
+      ],
+      "cannot fold turn 3",
+    ],
+    ["half a turn", [[1, 1.5]], "integer"],
+  ] as ReadonlyArray<
+    [string, ReadonlyArray<[number, number, string?]>, string]
+  >)("%s folds nothing", async (_, ranges, reason) => {
+    const models = scripted(
+      ...looks(5),
+      { calls: [compress(...ranges)] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    const [result] = lastResults(models.requests[6]);
+    expect(result).toMatchObject({ name: "compress", isFailure: true });
+    expect(result?.result).toContain(reason);
+    expect(shapeOf(models.requests[6])).toEqual([
+      "system",
+      "Prompt one",
+      ...turns(1, 6),
+    ]);
+  });
+
+  test("a range with a part of an earlier fold folds nothing", async () => {
+    const models = scripted(
+      ...looks(6),
+      { calls: [compress([1, 2])] },
+      { calls: [compress([2, 3])] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    const [result] = lastResults(models.requests[8]);
+    expect(result?.result).toContain("only a part of the earlier fold");
+    expect(shapeOf(models.requests[8])).toEqual([
+      "system",
+      "Prompt one",
+      noteOf("turns 1 to 2", 7),
+      ...turns(3, 8),
+    ]);
+  });
+
+  test("the tokens of a cut-off reply do not count", async () => {
+    const long = { ...longLook, outputTokens: 20_000 };
+    const short = { calls: [lookAt("1")], outputTokens: 20_000 };
+    const isFailure = async (first: Reply) => {
+      const models = scripted(
+        first,
+        ...looks(3),
+        { calls: [compress([1, 1])] },
+        { calls: [answer(1)] },
+      );
+      await run(models.layer, asking("one"), longLooks);
+
+      return lastResults(models.requests[5])[0]?.isFailure;
+    };
+
+    expect(await isFailure({ ...long, finishReason: "length" })).toBe(true);
+    expect(await isFailure(short)).toBe(false);
+  });
+
+  test("a fold beside other calls holds, and the results keep their order", async () => {
+    for (const other of [lookAt("1"), answer(1)]) {
+      const models = scripted(
+        ...looks(5),
+        { calls: [compress([1, 2]), other] },
+        { calls: [answer(1)] },
+      );
+
+      await run(models.layer, asking("one"), longLooks);
+
+      expect(lastResults(models.requests[6])).toMatchObject([
+        { name: "compress", isFailure: false },
+        { name: other.name, isFailure: other.name === "answer" },
+      ]);
+      expect(shapeOf(models.requests[6])).toContain(noteOf("turns 1 to 2", 6));
+    }
+  });
+
+  test("a cut-off reply folds nothing", async () => {
+    const models = scripted(
+      ...looks(5),
+      { calls: [compress([1, 2])], finishReason: "length" },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    expect(shapeOf(models.requests[6]).slice(0, 12)).toEqual([
+      "system",
+      "Prompt one",
+      ...turns(1, 5),
+    ]);
+  });
+
+  test("a later fold replaces an earlier one that it contains", async () => {
+    const models = scripted(
+      ...looks(5),
+      { calls: [compress([1, 2])] },
+      ...looks(3),
+      { calls: [compress([1, 6])] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    expect(shapeOf(models.requests[10])).toEqual([
+      "system",
+      "Prompt one",
+      noteOf("turns 1 to 6", 10),
+      ...turns(7, 10),
+    ]);
+  });
+
+  test("a later fold of only the summary keeps the earlier note", async () => {
+    const models = scripted(
+      ...looks(5),
+      { calls: [compress([1, 2])], outputTokens: 6_000 },
+      ...looks(3),
+      { calls: [compress([6, 6])] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    expect(shapeOf(models.requests[10])).toEqual([
+      "system",
+      "Prompt one",
+      noteOf("turns 1 to 2", 6),
+      ...turns(3, 5),
+      noteOf("turn 6", 10),
+      ...turns(7, 10),
+    ]);
+  });
+
+  test("a resumed run has the same folds", async () => {
+    const models = scripted(
+      ...looks(5),
+      { calls: [compress([1, 2])] },
+      ...looks(3),
+      { calls: [compress([1, 6])] },
+      { calls: [answer(1)] },
+      { calls: [answer(2)] },
+    );
+    const body: Body = Effect.gen(function* () {
+      const conversation = yield* worker.start({ model: "model-a" });
+      yield* conversation.ask({ name: "one", prompt: "One" });
+      yield* DurableDeferred.await(gate);
+      return yield* conversation.ask({ name: "two", prompt: "Two" });
+    }).pipe(Effect.orDie);
+
+    const result = await runThroughGate(models.layer, body, longLooks);
+
+    expect(result).toEqual({ count: 2 });
+    expect(models.requests).toHaveLength(12);
+    const before = messagesOf(models.requests[10]);
+    const after = messagesOf(models.requests[11]);
+    expect(after).toHaveLength(before.length + 3);
+    expect(after.slice(0, before.length)).toEqual([...before]);
+  });
 });
 
 describe("the options of a conversation", () => {
