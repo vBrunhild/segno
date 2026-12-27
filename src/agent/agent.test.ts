@@ -1019,6 +1019,163 @@ describe("compaction", () => {
     ]);
   });
 
+  test("a fold needs more than three finished turns", async () => {
+    const models = scripted(
+      ...looks(3),
+      { calls: [compress([1, 1])] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    const [result] = lastResults(models.requests[4]);
+    expect(result?.isFailure).toBe(true);
+    expect(result?.result).toContain("cannot fold a turn yet");
+  });
+
+  test("folded turns do not count for the size of a range", async () => {
+    const models = scripted(
+      ...looks(5),
+      { calls: [compress([1, 2])] },
+      { calls: [compress([1, 2])] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    const [result] = lastResults(models.requests[7]);
+    expect(result?.isFailure).toBe(true);
+    expect(result?.result).toContain("about 0 tokens");
+    expect(shapeOf(models.requests[7])).toEqual([
+      "system",
+      "Prompt one",
+      noteOf("turns 1 to 2", 6),
+      ...turns(3, 7),
+    ]);
+  });
+
+  test("a range needs 5,000 tokens", async () => {
+    const resultFor = async (tokens: number) => {
+      const models = scripted(
+        { calls: [lookAt(String(tokens - 5))], outputTokens: 5 },
+        ...looks(3),
+        { calls: [compress([1, 1])] },
+        { calls: [answer(1)] },
+      );
+      await run(models.layer, asking("one"), longLooks);
+
+      return lastResults(models.requests[5])[0];
+    };
+
+    expect((await resultFor(5_000))?.isFailure).toBe(false);
+    const refused = await resultFor(4_999);
+    expect(refused?.isFailure).toBe(true);
+    expect(refused?.result).toContain("at least 5000");
+  });
+
+  test("a result that is not text counts with its size as JSON", async () => {
+    const models = scripted(
+      { calls: [changeTo("main")] },
+      ...looks(3),
+      { calls: [compress([1, 1])] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), {
+      ...longLooks,
+      change: () => Effect.fail(new Refused({ reason: "x".repeat(24_000) })),
+    });
+
+    expect(lastResults(models.requests[5])[0]?.isFailure).toBe(false);
+  });
+
+  test("all calls of `compress` in one reply count", async () => {
+    const models = scripted(
+      ...looks(6),
+      { calls: [compress([1, 1]), compress([3, 3])] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    expect(shapeOf(models.requests[7])).toEqual([
+      "system",
+      "Prompt one",
+      noteOf("turn 1", 7),
+      ...turns(2, 2),
+      noteOf("turn 3", 7),
+      ...turns(4, 7),
+    ]);
+  });
+
+  test("tools beside `compress` run in parallel and keep their index", async () => {
+    const models = scripted(
+      { calls: [compress([1, 1]), lookAt("a"), lookAt("b")] },
+      { calls: [answer(1)] },
+    );
+    const events = makeFakeRunEvents();
+    const secondRan = Deferred.makeUnsafe<void>();
+    // The first call can end only after the second one.
+    const look = (at: string) =>
+      at === "a"
+        ? Deferred.await(secondRan).pipe(Effect.as("a"))
+        : Deferred.succeed(secondRan, undefined).pipe(Effect.as("b"));
+
+    await Effect.runPromise(
+      Run.execute({ id: "run-1" }).pipe(
+        Effect.provide(
+          environment(models.layer, asking("one"), { look }, events),
+        ),
+        Effect.timeout("4 seconds"),
+      ),
+    );
+
+    const indexes = events.recorded.flatMap((event) =>
+      event._tag === "ToolEnded" ? [event.index] : [],
+    );
+    expect(new Set(indexes)).toEqual(new Set([1, 2]));
+  });
+
+  test("an interrupted turn leaves no fold", async () => {
+    const models = scripted(
+      ...looks(5),
+      { calls: [compress([1, 2]), lookAt("wait")] },
+      { calls: [answer(2)] },
+    );
+    const isRunning = Deferred.makeUnsafe<void>();
+    const canEnd = Deferred.makeUnsafe<void>();
+    const body: Body = Effect.gen(function* () {
+      const conversation = yield* worker.start({ model: "model-a" });
+      const first = yield* conversation
+        .ask({ name: "one", prompt: "Prompt one" })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(isRunning);
+      first.interruptUnsafe();
+      yield* Deferred.succeed(canEnd, undefined);
+      yield* Fiber.await(first);
+
+      return yield* conversation.ask({ name: "two", prompt: "Prompt two" });
+    }).pipe(Effect.orDie);
+
+    const result = await run(models.layer, body, {
+      look: (tokens) =>
+        tokens === "wait"
+          ? Deferred.succeed(isRunning, undefined).pipe(
+              Effect.andThen(Deferred.await(canEnd)),
+              Effect.as("done"),
+            )
+          : Effect.succeed("x".repeat(Number(tokens) * 4)),
+    });
+
+    expect(result).toEqual({ count: 2 });
+    expect(shapeOf(models.requests[6])).toEqual([
+      "system",
+      "Prompt one",
+      ...turns(1, 5),
+      "Prompt two",
+    ]);
+  });
+
   test("the tokens of a cut-off reply do not count", async () => {
     const long = { ...longLook, outputTokens: 20_000 };
     const short = { calls: [lookAt("1")], outputTokens: 20_000 };
@@ -1265,6 +1422,59 @@ describe("compaction", () => {
       1,
     ]);
     expect(lastText(models.requests[15])).toContain("- Turns 4 to 12: about");
+  });
+
+  test("a suggestion has only ranges that `compress` accepts", async () => {
+    const models = scripted(
+      ...looks7(6),
+      { calls: [compress([2, 3])] },
+      { calls: [lookAt("100")] },
+      ...looks7(8),
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    const lines = lastText(models.requests[16])
+      .split("\n")
+      .filter((line) => line.startsWith("- Turn"));
+    expect(lines).toEqual([
+      "- Turn 1: about 7,000 tokens",
+      expect.stringMatching(/^- Turns 4 to 13: about/),
+    ]);
+  });
+
+  test("a suggestion leaves out a range that is too small", async () => {
+    const models = scripted(
+      { calls: [lookAt("100")] },
+      ...looks7(6),
+      { calls: [compress([2, 4])] },
+      ...looks7(8),
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    const text = lastText(models.requests[16]);
+    expect(text).toContain("- Turns 5 to 13: about");
+    expect(text).not.toContain("- Turn 1:");
+  });
+
+  test("a restored turn has no message from Segno", async () => {
+    const models = scripted(
+      ...looks7(8),
+      ...looks7(3),
+      { calls: [compress([1, 8])] },
+      { calls: [restore(8)] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    expect(suggestionCounts(models)[8]).toBe(1);
+    const [result] = lastResults(models.requests[13]);
+    expect(result?.isFailure).toBe(false);
+    expect(JSON.stringify(result)).not.toContain(SUGGESTION);
   });
 
   test("a suggestion waits until a turn can be folded", async () => {

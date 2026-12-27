@@ -250,6 +250,8 @@ export const makeTranscript = (instructions: string) => {
     const { first, last, summary } = range;
     const turns = turnsOf(range);
 
+    if (lastFoldable() === 0)
+      return `You cannot fold a turn yet. The last ${RECENT_TURNS} finished turns stay.`;
     if (first > last) return `The first turn ${first} is after ${last}.`;
     if (first < 1 || last > lastFoldable())
       return `You cannot fold ${turns}. The last ${RECENT_TURNS} finished turns stay, so you can fold turns from 1 to ${lastFoldable()}.`;

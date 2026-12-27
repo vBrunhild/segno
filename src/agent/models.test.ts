@@ -339,6 +339,11 @@ describe("a failed request to Radius", () => {
     ["The model is overloaded", "InternalProviderError", true],
     ["Your available balance is too low", "QuotaExhaustedError", false],
     ["The input has 500000 tokens", "UnknownError", false],
+    [
+      "Rate limit reached: input token count per minute exceeds 30000",
+      "InternalProviderError",
+      true,
+    ],
   ])('with the event "%s" gives %s', async (errorMessage, tag, isRetryable) => {
     radius.nextAnswers.push(
       eventStream([textEnd, { type: "error", reason: "error", errorMessage }]),
@@ -354,6 +359,10 @@ describe("a failed request to Radius", () => {
     "prompt is too long: 213462 tokens > 200000 maximum",
     "Your input exceeds the context window of this model",
     "This model's maximum context length is 131072 tokens",
+    "Unhandled stop reason: model_context_window_exceeded",
+    "prompt token count of 130000 exceeds the limit of 128000",
+    "input length and `max_tokens` exceed context limit: 198000 + 8192 > 200000",
+    "Range of input length should be [1, 129024]",
     "The input token count (1196265) exceeds the maximum number of tokens allowed (1048575)",
   ])('with the event "%s" is too long', async (errorMessage) => {
     radius.nextAnswers.push(

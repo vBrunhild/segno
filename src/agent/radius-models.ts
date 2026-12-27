@@ -347,11 +347,16 @@ const toRequestBody = (
 const QUOTA =
   /insufficient_quota|quota|billing|available balance|insufficient balance/i;
 const TOO_LONG =
-  /prompt (?:is )?too long|input is too long|exceeds max length|request_too_large|context window|context[ _]length|context size|maximum (?:prompt length|allowed input length)|input token count.*exceeds|reduce the length of the messages|model token limit|^413\b/i;
+  /prompt (?:is )?too long|input is too long|exceeds max length|request_too_large|context[ _]window|context[ _]length|context size|exceed context limit|range of input length|maximum (?:prompt length|allowed input length)|(?:input|prompt) token count.*exceeds|reduce the length of the messages|model token limit|^413\b/i;
+const RATE_LIMIT = /rate.?limit|too many requests/i;
 const CONTENT_POLICY =
   /content_filter|content filter|content policy|refused to complete|stopped with: sensitive/i;
 const TEMPORARY =
   /overloaded|rate.?limit|too many requests|\b(429|500|502|503|504|529)\b|time.?d? ?out|network|connection|unavailable|server.?error|internal.?error|terminated|upstream|ended without|interrupted/i;
+
+/** A rate limit can also count input tokens, but a retry helps then. */
+const isTooLong = (description: string) =>
+  TOO_LONG.test(description) && !RATE_LIMIT.test(description);
 
 /** An error inside the stream has no code, only a message. */
 const reasonFromMessage = (description: string): AiError.AiErrorReason => {
@@ -359,7 +364,7 @@ const reasonFromMessage = (description: string): AiError.AiErrorReason => {
     return new AiError.QuotaExhaustedError({
       metadata: { radius: { description } },
     });
-  if (TOO_LONG.test(description)) return conversationTooLong(description);
+  if (isTooLong(description)) return conversationTooLong(description);
   if (CONTENT_POLICY.test(description))
     return new AiError.ContentPolicyError({ description });
   if (TEMPORARY.test(description))
@@ -401,7 +406,7 @@ const reasonFromResponse = Effect.fn("reasonFromResponse")(function* (
 
   if (status === 413) return conversationTooLong(description);
   if (status !== 429)
-    return TOO_LONG.test(description)
+    return isTooLong(description)
       ? conversationTooLong(description)
       : AiError.reasonFromHttpStatus({ status, description });
 
