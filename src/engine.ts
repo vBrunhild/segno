@@ -1,6 +1,7 @@
 /** Effect's workflow engine, set up so that one process works on one run. */
-import { Effect, Layer, Option } from "effect";
+import { Effect, Layer, Option, Result } from "effect";
 import {
+  type ClusterError,
   ClusterWorkflowEngine,
   MessageStorage,
   RunnerHealth,
@@ -11,7 +12,7 @@ import {
   SqlMessageStorage,
 } from "effect/cluster";
 import { Digest } from "effect/crypto";
-import type { SqlClient } from "effect/sql";
+import { type SqlClient, SqlError } from "effect/sql";
 import type { RunId } from "./api.ts";
 import { ProcessWorker, retryOrStop } from "./process-worker-service.ts";
 
@@ -55,6 +56,9 @@ const engineLayer = <E, R>(
     Layer.provide(Digest.layerWebCrypto),
   );
 
+const isAlreadyReplied = ({ cause }: ClusterError.PersistenceError) =>
+  SqlError.isSqlError(cause) && cause.reason._tag === "UniqueViolation";
+
 /** Effect tries for only about a second to save a result, and then the run never ends. */
 const keepUnsavedReplies = (storage: typeof messageStorageLayer) =>
   Layer.effect(
@@ -68,8 +72,14 @@ const keepUnsavedReplies = (storage: typeof messageStorageLayer) =>
         saveReply: (reply) =>
           messages.saveReply(reply).pipe(
             Effect.catchTag("MalformedMessage", (error) => Effect.die(error)),
+            Effect.map((persisted) => Result.succeed(persisted)),
+            // Another try cannot succeed. After this error, Effect uses the reply that is already saved.
+            Effect.catchIf(isAlreadyReplied, (error) =>
+              Effect.succeed(Result.fail(error)),
+            ),
             retryOrStop,
             Effect.provideService(ProcessWorker, worker),
+            Effect.flatMap((saved) => Effect.fromResult(saved)),
           ),
       });
     }),
