@@ -21,6 +21,12 @@ export interface ConversationOptions {
   readonly sessionId: string;
 }
 
+/**
+ * A tool message can have the number of its turn in `options.segno`. Each implementation shows it
+ * to the model with each result of the message.
+ */
+export const TurnLabel = Schema.Struct({ turn: Schema.Int });
+
 export class Models extends Context.Service<
   Models,
   {

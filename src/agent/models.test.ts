@@ -220,6 +220,46 @@ describe("a request to Radius", () => {
   });
 });
 
+test("the turn of a tool message follows each of its results", async () => {
+  const messageWith = (options?: Prompt.ToolMessage["options"]) =>
+    Prompt.toolMessage({
+      content: ["1", "2"].map((id) =>
+        Prompt.toolResultPart({
+          id,
+          name: "echo",
+          isFailure: false,
+          result: `result ${id}`,
+          providerExecuted: false,
+        }),
+      ),
+      ...(options && { options }),
+    });
+  const contentsOf = async (message: Prompt.ToolMessage) => {
+    radius.nextAnswers.push(eventStream([textEnd, done]));
+    await reply({
+      prompt: throughJson(Prompt.fromMessages([...question.content, message])),
+    });
+
+    const messages: ReadonlyArray<{ role: string; content: unknown }> =
+      radius.requests.at(-1)?.body.context.messages;
+    return messages
+      .filter(({ role }) => role === "toolResult")
+      .map(({ content }) => content);
+  };
+
+  const result = (id: string) => ({ type: "text", text: `result ${id}` });
+  const label = { type: "text", text: "[Turn 2]" };
+
+  expect(await contentsOf(messageWith({ segno: { turn: 2 } }))).toEqual([
+    [result("1"), label],
+    [result("2"), label],
+  ]);
+  expect(await contentsOf(messageWith())).toEqual([
+    [result("1")],
+    [result("2")],
+  ]);
+});
+
 describe("a reply from Radius", () => {
   test.each([
     ["stop", "stop"],
@@ -350,34 +390,79 @@ describe("a failed request to Radius", () => {
 
 describe("the contract of the models", () => {
   test("holds for Radius", async () => {
+    const echo = (id: string, text: string) => ({
+      ...echoCall,
+      contentIndex: 1,
+      toolCall: { ...echoCall.toolCall, id, arguments: { text } },
+    });
+    const thinking = {
+      type: "thinking_end",
+      contentIndex: 0,
+      content: "Hm",
+      contentSignature: "s-thinking",
+    };
     radius.nextAnswers.push(
-      eventStream([echoCall, { ...done, reason: "toolUse" }]),
+      eventStream([echo("call-1", "segno"), { ...done, reason: "toolUse" }]),
+      eventStream([
+        thinking,
+        echo("call-2", "fold"),
+        { ...done, reason: "toolUse" },
+      ]),
       eventStream([textEnd, done]),
     );
 
-    const cost = await Effect.runPromise(
+    const { cost, keptReply } = await Effect.runPromise(
       checkModelsContract(layerWith(settings), "model-a"),
     );
 
-    expect(cost).toBeCloseTo(0.6);
+    expect(cost).toBeCloseTo(0.9);
+    expect(keptReply).toMatchObject([
+      {
+        type: "reasoning",
+        text: "Hm",
+        options: { radius: { thinkingSignature: "s-thinking" } },
+      },
+      { type: "tool-call", id: "call-2" },
+    ]);
+
+    expect(radius.requests).toHaveLength(3);
+    const messages: ReadonlyArray<{ role: string }> =
+      radius.requests[2]?.body.context.messages;
+    expect(messages.map(({ role }) => role)).toEqual([
+      "system",
+      "user",
+      "user",
+      "assistant",
+      "toolResult",
+    ]);
+    expect(messages[3]).toMatchObject({
+      content: [
+        { type: "thinking", thinking: "Hm", thinkingSignature: "s-thinking" },
+        { type: "toolCall", id: "call-2" },
+      ],
+    });
+    expect(JSON.stringify(messages)).not.toContain("call-1");
   });
 
   test("holds for the fake", async () => {
-    const { layer, requests } = makeFakeModels(({ prompt }) =>
-      Effect.succeed(
-        prompt.content.some(({ role }) => role === "tool")
-          ? fakeReply({ text: "segno", cost: 0.3 })
-          : fakeReply({
-              calls: [{ name: "echo", params: { text: "segno" } }],
-              cost: 0.3,
-            }),
-      ),
+    const echo = (text: string) =>
+      fakeReply({ calls: [{ name: "echo", params: { text } }], cost: 0.3 });
+    const replies = [
+      echo("segno"),
+      echo("fold"),
+      fakeReply({ text: "fold", cost: 0.3 }),
+    ];
+    const { layer, requests } = makeFakeModels(() =>
+      Effect.succeed(replies.shift() ?? []),
     );
 
-    const cost = await Effect.runPromise(checkModelsContract(layer, "model-a"));
+    const { cost } = await Effect.runPromise(
+      checkModelsContract(layer, "model-a"),
+    );
 
-    expect(cost).toBeCloseTo(0.6);
+    expect(cost).toBeCloseTo(0.9);
     expect(requests).toMatchObject([
+      { model: "model-a", thinking: "low", tools: ["echo"] },
       { model: "model-a", thinking: "low", tools: ["echo"] },
       { model: "model-a", thinking: "low", tools: ["echo"] },
     ]);

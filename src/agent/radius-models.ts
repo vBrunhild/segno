@@ -26,7 +26,7 @@ import {
   HttpClientRequest,
   type HttpClientResponse,
 } from "effect/http";
-import { type ConversationOptions, Models } from "./models.ts";
+import { type ConversationOptions, Models, TurnLabel } from "./models.ts";
 import { ModelSettings } from "./settings.ts";
 
 const RADIUS_URL = "https://radius.pi.dev/v1/messages";
@@ -130,6 +130,14 @@ const decodePartMetadata = Schema.decodeUnknownOption(PartMetadata);
 
 const metadataOf = (part: Prompt.AssistantMessagePart) =>
   Option.getOrUndefined(decodePartMetadata(part.options["radius"]));
+
+const decodeTurnLabel = Schema.decodeUnknownOption(TurnLabel);
+
+const turnLabelBlocks = (message: Prompt.ToolMessage) =>
+  Option.match(decodeTurnLabel(message.options["segno"]), {
+    onNone: () => [],
+    onSome: ({ turn }) => [{ type: "text", text: `[Turn ${turn}]` }],
+  });
 
 const failure = (reason: AiError.AiErrorReason) =>
   AiError.make({ module: "RadiusModels", method: "generateText", reason });
@@ -297,7 +305,7 @@ const toMessages = (
           role: "toolResult",
           toolCallId: part.id,
           toolName: part.name,
-          content: [{ type: "text", text }],
+          content: [{ type: "text", text }, ...turnLabelBlocks(message)],
           isError: part.isFailure,
           timestamp: 0,
         };
