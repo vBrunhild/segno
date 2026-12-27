@@ -6,6 +6,7 @@ import { HttpApiBuilder } from "effect/http-api";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Api, Authorization, type CostLimit, Unauthorized } from "../api.ts";
 import type { Registry } from "../registry.ts";
+import { boardLayer } from "./board.ts";
 import { Runs } from "./runs.ts";
 import { Settings } from "./settings.ts";
 import { TablesLayer } from "./tables.ts";
@@ -55,6 +56,7 @@ export const apiLayer = (options: {
     HttpApiBuilder.layer(Api).pipe(
       Layer.provide(RunsHandlers),
       Layer.provide(authorizationLayer(options.token)),
+      Layer.merge(boardLayer),
     ),
   ).pipe(
     Layer.provide(Runs.layer(options.registry, options.defaultCostLimit)),

@@ -116,6 +116,10 @@ Do not write a fake for Postgres. Tests use a temporary Postgres server, because
 
 In `src/`, use the Effect module if there is one: `effect/http-api` for HTTP, `effect/sql` with `@effect/sql-pg` for Postgres, and `Config` for settings. Use Bun's APIs for the rest, and for test helpers and scripts.
 
+## The live board
+
+The files in `src/board` run in the browser. They do not use Effect, and import only types from `src/api.ts`. Add each new file to `src/server/board.ts`. Put text into the page only with the functions of `src/board/dom.ts`.
+
 ## Tests
 
 Use `bun test`. Effect's own examples use `@effect/vitest`, which we do not use.

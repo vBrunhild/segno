@@ -1,0 +1,273 @@
+import { BunHttpServer } from "@effect/platform-bun";
+import { PgClient } from "@effect/sql-pg";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import {
+  Effect,
+  Layer,
+  Redacted,
+  References,
+  Schema,
+  type Scope,
+} from "effect";
+import { HttpClient, HttpServer } from "effect/http";
+import { SqlClient } from "effect/sql";
+import { Workflow } from "effect/workflow";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CostLimit, RequestId } from "../api.ts";
+import { makeRegistry, registerWorkflow } from "../registry.ts";
+import {
+  evaluate,
+  openPage,
+  setOffline,
+  waitForText,
+} from "../testing/browser.ts";
+import { connect } from "../testing/client.ts";
+import { startPostgres } from "../testing/postgres.ts";
+import { apiLayer } from "./server.ts";
+
+setDefaultTimeout(60_000);
+
+const TOKEN = "a-token-for-the-tests";
+const HOSTILE = `<img src=x onerror="window.hacked=true">`;
+const FILES = {
+  "/": "text/html; charset=utf-8",
+  "/board.js": "text/javascript; charset=utf-8",
+  "/board.css": "text/css; charset=utf-8",
+};
+
+const workflowNamed = (name: string) =>
+  registerWorkflow(
+    Workflow.make(name, {
+      payload: { id: Schema.String },
+      idempotencyKey: ({ id }) => id,
+    }),
+    "A workflow for the tests",
+  );
+
+const registry = makeRegistry({
+  workflows: [
+    workflowNamed("First"),
+    workflowNamed("Second"),
+    workflowNamed(HOSTILE),
+  ],
+  rules: {},
+});
+
+let postgres: Awaited<ReturnType<typeof startPostgres>>;
+beforeAll(async () => {
+  postgres = await startPostgres();
+});
+afterAll(() => postgres.stop());
+
+/** Runs a test against a server without workers. The body gets the address of the board. */
+async function withBoard<A, E>(
+  body: (
+    url: string,
+  ) => Effect.Effect<
+    A,
+    E,
+    HttpClient.HttpClient | SqlClient.SqlClient | Scope.Scope
+  >,
+): Promise<A> {
+  const { url } = await postgres.createDatabase();
+  const layer = apiLayer({
+    registry,
+    token: Redacted.make(TOKEN),
+    defaultCostLimit: CostLimit.make(5),
+  }).pipe(
+    Layer.provideMerge(PgClient.layer({ url: Redacted.make(url) })),
+    Layer.provideMerge(BunHttpServer.layerTest),
+    Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, "None")),
+  );
+
+  return Effect.runPromise(
+    HttpServer.addressFormattedWith((address) => body(address)).pipe(
+      Effect.scoped,
+      Effect.provide(layer),
+    ),
+  );
+}
+
+const submit = Effect.fn("submit")(function* (workflow: string) {
+  const client = yield* connect(TOKEN);
+  const { run } = yield* client.runs.submit({
+    payload: {
+      requestId: RequestId.make(crypto.randomUUID()),
+      target: { by: "workflow", name: workflow },
+      input: { id: crypto.randomUUID() },
+      again: false,
+    },
+  });
+
+  return run;
+});
+
+const typeToken = (view: Bun.WebView, token: string) =>
+  Effect.promise(async () => {
+    await view.click("input");
+    await view.type(token);
+    await view.press("Enter");
+  });
+
+/** Opens a page of the board with the right token. */
+const openBoard = Effect.fn("openBoard")(function* (url: string) {
+  const view = yield* openPage(url);
+  yield* waitForText(view, "Token of the server");
+  yield* typeToken(view, TOKEN);
+
+  return view;
+});
+
+/** Hostile text stays text. */
+const expectNoHtml = Effect.fn("expectNoHtml")(function* (view: Bun.WebView) {
+  yield* waitForText(view, HOSTILE);
+
+  expect(
+    yield* evaluate<unknown>(
+      view,
+      "[document.querySelectorAll('img').length, typeof window.hacked]",
+    ),
+  ).toEqual([0, "undefined"]);
+});
+
+test("the files of the board need no token, and the API does", () =>
+  withBoard(() =>
+    Effect.gen(function* () {
+      for (const [path, contentType] of Object.entries(FILES)) {
+        const { status, headers } = yield* HttpClient.get(path);
+
+        expect(status).toBe(200);
+        expect(headers).toMatchObject({
+          "content-type": contentType,
+          "content-security-policy": expect.stringContaining(
+            "default-src 'none'; script-src 'self'",
+          ),
+          "x-content-type-options": "nosniff",
+          "referrer-policy": "no-referrer",
+          "cache-control": "no-cache",
+        });
+      }
+
+      expect((yield* HttpClient.get("/runs")).status).toBe(401);
+    }),
+  ));
+
+test("the page asks for the token and keeps the right one", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      yield* submit("First");
+      const view = yield* openPage(url);
+      yield* waitForText(view, "Token of the server");
+      expect(
+        yield* evaluate<number>(
+          view,
+          "performance.getEntriesByType('resource').filter(({ name }) => name.includes('/runs')).length",
+        ),
+      ).toBe(0);
+
+      yield* typeToken(view, "a-wrong-token");
+      yield* waitForText(view, "The server refused the token");
+      expect(yield* evaluate<number>(view, "localStorage.length")).toBe(0);
+
+      yield* typeToken(view, TOKEN);
+      yield* waitForText(view, "First");
+      yield* Effect.promise(() => view.reload());
+      yield* waitForText(view, "First");
+    }),
+  ));
+
+test("the list shows new runs, also after a lost connection", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      yield* submit("First");
+      const view = yield* openBoard(url);
+      yield* waitForText(view, "First");
+
+      yield* setOffline(view, true);
+      yield* waitForText(view, "No connection to the server");
+      yield* submit("Second");
+      const offline = yield* evaluate<string>(view, "document.body.innerText");
+      expect(offline).toContain("First");
+      expect(offline).not.toContain("Second");
+
+      yield* setOffline(view, false);
+      yield* waitForText(view, "Second");
+      expect(
+        yield* evaluate<string>(view, "document.body.innerText"),
+      ).not.toContain("No connection");
+    }),
+  ));
+
+test("an update of the list keeps the focus", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const run = yield* submit("First");
+      const view = yield* openBoard(url);
+      yield* waitForText(view, "First");
+      yield* evaluate(view, "document.querySelector('td a').focus()");
+
+      yield* submit("Second");
+      yield* waitForText(view, "Second");
+      yield* Effect.sleep("2500 millis");
+
+      expect(yield* evaluate<string>(view, "document.activeElement.hash")).toBe(
+        `#/runs/${run.id}`,
+      );
+    }),
+  ));
+
+test("a workflow name with HTML stays text", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      yield* submit(HOSTILE);
+
+      yield* expectNoHtml(yield* openBoard(url));
+    }),
+  ));
+
+test("the server serves the board from one bundled file", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "segno-board-"));
+  const { url } = await postgres.createDatabase();
+  await Bun.build({
+    entrypoints: [join(import.meta.dir, "../testing/real-vm/server.ts")],
+    target: "bun",
+    outdir: directory,
+  });
+
+  const port = 20_000 + Math.floor(Math.random() * 10_000);
+  const server = Bun.spawn([process.execPath, "server.js", "server.js"], {
+    cwd: directory,
+    env: {
+      ...process.env,
+      SEGNO_TOKEN: TOKEN,
+      SEGNO_DATABASE_URL: url,
+      SEGNO_PORT: String(port),
+      SEGNO_VMD_SOCKET: join(directory, "no-vmd.sock"),
+    },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+
+  try {
+    const address = `http://127.0.0.1:${port}`;
+    const deadline = Date.now() + 20_000;
+    while (
+      !(await fetch(address).then(
+        ({ ok }) => ok,
+        () => false,
+      ))
+    ) {
+      if (Date.now() > deadline) throw new Error("The server did not start");
+      await Bun.sleep(100);
+    }
+
+    for (const path of Object.keys(FILES))
+      expect((await fetch(address + path)).status).toBe(200);
+  } finally {
+    server.kill();
+    await server.exited;
+    await rm(directory, { recursive: true, force: true });
+  }
+});

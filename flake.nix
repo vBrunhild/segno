@@ -26,6 +26,7 @@
         default = pkgs.mkShell {
           buildInputs = [
             pkgs.bun
+            pkgs.chromium
             pkgs.nodejs_24
             pkgs.postgresql
             pkgs.typescript-language-server

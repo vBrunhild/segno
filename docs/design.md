@@ -537,6 +537,15 @@ The table `run_events` is the history of each run. It has the start, the crash a
 - A log that a workflow writes outside a step appears again after each replay.
 - Segno saves logs every 200 milliseconds, so a log can appear after a later event. A crash can lose the logs of this time.
 
+### Live board
+
+The server has a web page for the owner. It shows what each run does and did.
+
+- The page asks the API again a short time after each answer. It does not use a stream, because the same request also continues after a lost connection or a restart of the server. Without an open page there are no requests.
+- The owner types the token into the page once. The browser keeps it in `localStorage`, and the page sends it as a bearer token. A cookie is not safe here, because browsers send it to all ports of `127.0.0.1`.
+- All text from the API enters the page as text and never as HTML. The page has no links from this text. The content security policy of the page allows only its own files and requires trusted types.
+- The server builds the script when it starts, from text that is part of the program. There is no build step and no package for the page.
+
 Segno uses ParadeDB as its Postgres server. The first version uses only standard Postgres features. Search over old conversations can use ParadeDB later.
 
 Segno does not use Redis, because Postgres covers the queue and the notifications.
@@ -544,7 +553,7 @@ Segno does not use Redis, because Postgres covers the queue and the notification
 ## Trust
 
 - The user who runs the CLI is trusted and can start any workflow.
-- Each HTTP request needs a token. The server does not start without one.
+- Each request to the API needs a token. The server does not start without one. The files of the live board are public and contain no data.
 - The server listens on `127.0.0.1` by default. In a container, the settings must change the address. Segno does not encrypt connections, so a remote CLI needs a tunnel or a proxy with TLS.
 - A live workflow is trusted code, because the user approved it. A draft is not trusted and runs only in a sandbox.
 - Agent answers are not trusted. Segno validates each answer against its schema. If an agent reads text from other people, such as an email, code decides who gets the result.
