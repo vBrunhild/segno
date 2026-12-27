@@ -84,7 +84,7 @@ The answer is a saved step. It contains the confidence and the model that decide
 
 Workflows use Effect and its `effect/workflow` module. The type `Effect<Success, Error, Requirements>` declares the output, the expected errors and the dependencies.
 
-This example shows the intended style. `Resource` and `Agent` are parts of Segno that do not exist yet. `implementWorkflow` and `waitForApproval` are in `src/workflow.ts`.
+This example shows the intended style. `Resource` and `Agent` are parts of Segno that do not exist yet. `implementWorkflow`, `step` and `waitForApproval` are in `src/workflow.ts`.
 
 ```ts
 const FixIssue = Workflow.make("FixIssue", {
@@ -114,7 +114,7 @@ Each workflow in the registry has a name, a version, a description and an input 
 
 ### Rules for workflow authors
 
-- Do all I/O in a step. This includes reads of the clock and random values.
+- Do all I/O in a `step`. This includes reads of the clock and random values. Do not use `Activity.make` of Effect: an approval can run it twice, and it records no events.
 - Give each step a name that is unique in the run and is the same on each replay.
 - Make each step safe to run twice. For an email or a payment, use an API that accepts an idempotency key.
 - Return expected failures as typed errors. Use a defect only for a bug.
@@ -331,12 +331,9 @@ A new worker replays the saved steps and continues at the first step without a r
 | During a tool that is safe to repeat | It runs the tool again. |
 | During another tool, such as `bash` | It does not run the tool again. The agent gets the message that the tool was interrupted and may have run. |
 
-An approval in another branch of the workflow does not stop a request or a tool of an agent. The workflow continues with the approval after that step ends. For the same reason, a cancel or an `Effect.timeout` around `ask` waits for the running step. With `bash`, that can take 30 minutes.
+An approval in another branch of the workflow does not stop a running step, of an agent or of the workflow. The workflow continues with the approval after that step ends. For the same reason, a cancel or an `Effect.timeout` around `ask` waits for the running step. With `bash`, that can take 30 minutes. Give a long step of a workflow its own time limit, inside `execute`.
 
-Two cases do not work yet:
-
-- A step that the workflow defines itself does not have this protection, so an approval can run it twice.
-- If the workflow starts `ask` with `Effect.forkChild` and an approval arrives during `bash`, the run fails. Use `Effect.all`.
+One case does not work yet: if the workflow starts `ask` with `Effect.forkChild` and an approval arrives during `bash`, the run fails. Use `Effect.all`.
 
 ### `bash`
 
@@ -457,7 +454,7 @@ The file system of the repository uses the ext4 option `nodelalloc`, which makes
 ## Guarantees
 
 1. Segno never runs a step again after it saves the result of that step.
-2. A step can run twice if the worker stops before it saves the result, or if an approval arrives while the step runs. The second case does not apply to the steps of an agent.
+2. A step can run twice only if the worker stops before it saves the result.
 3. A saved model reply or tool result is never requested again. A model request that a crash interrupts can run again.
 4. A tool that is not marked as safe to repeat never runs twice for the same call.
 5. A run always uses the bundle that it started with. If that bundle cannot run, the run stops and shows the reason.
@@ -522,6 +519,17 @@ Each worker runs in its own PID namespace, so the server can stop the worker and
 The worker is process 1 of its namespace, and the kernel ignores a `SIGKILL` that process 1 sends to itself. A worker that must stop calls `process.exit`.
 
 The server counts the crashes since the last saved step, and fails the run after five.
+
+### Run events
+
+The table `run_events` is the history of each run. It has the start, the crash and the end of workers, the start and the end of steps, requests and tools, the approvals, the cost limit and the logs. The API returns the events after a number, so a client can continue where it stopped.
+
+- Events are for people and clients. Segno never reads them to continue a run.
+- The events of one run have the numbers 1, 2, 3 and so on, without gaps. The database gives the number while it locks the run, so a client that asks for the events after a number misses none.
+- Events have no prompts and no results of tools, because the saved steps have them. An error or a log can contain such text.
+- A replay does not record the events of saved steps again. After a crash during a step, the history has two starts of that step.
+- A log that a workflow writes outside a step appears again after each replay.
+- Segno saves logs every 200 milliseconds, so a log can appear after a later event. A crash can lose the logs of this time.
 
 Segno uses ParadeDB as its Postgres server. The first version uses only standard Postgres features. Search over old conversations can use ParadeDB later.
 

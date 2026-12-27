@@ -13,6 +13,7 @@ import {
   processWorkerEngineLayer,
 } from "./engine.ts";
 import { ProcessWorker, ProcessWorkerId } from "./process-worker-service.ts";
+import { insertEvent, logEventsLayer, RunEvents } from "./run-events.ts";
 import { RunVms } from "./vm/run-vms.ts";
 import { VmSettings } from "./vm/settings.ts";
 import type { RunnableWorkflow, RunOutcome } from "./workflow.ts";
@@ -80,6 +81,9 @@ const isCancelRequested = Effect.fn("isCancelRequested")(function* (
   return rows.length > 0;
 });
 
+const withTransaction = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  SqlClient.SqlClient.use((sql) => sql.withTransaction(effect));
+
 const saveOutcome = Effect.fn("saveOutcome")(function* (
   runId: RunId,
   outcome: RunOutcome,
@@ -90,12 +94,18 @@ const saveOutcome = Effect.fn("saveOutcome")(function* (
   const failure = "failure" in outcome ? outcome.failure : null;
   const endedAt = outcome.status === "suspended" ? sql`NULL` : sql`now()`;
 
+  yield* insertEvent(
+    runId,
+    outcome.status === "suspended"
+      ? { _tag: "Suspended" }
+      : { _tag: "Ended", status: outcome.status, failure },
+  );
   yield* sql`
     UPDATE runs
     SET status = ${outcome.status}, result = ${result}::text::json, failure = ${failure}, ended_at = ${endedAt}
     WHERE id = ${runId}
   `;
-});
+}, withTransaction);
 
 const StoredRun = Schema.Struct({
   workflow: Schema.String,
@@ -119,6 +129,7 @@ export function runProcessWorker(
   const work = Effect.fn("work")(function* (runId: RunId, vms: VmSettings) {
     const sql = yield* SqlClient.SqlClient;
     yield* holdLock(runId);
+    yield* insertEvent(runId, { _tag: "WorkerStarted" });
 
     const [row] =
       yield* sql`SELECT workflow, input FROM runs WHERE id = ${runId}`;
@@ -138,9 +149,11 @@ export function runProcessWorker(
     }).pipe(
       Effect.provide(
         workflow.layer.pipe(
+          Layer.provide(logEventsLayer),
           Layer.provideMerge(processWorkerEngineLayer(runId, storage)),
           Layer.provide(RunVms.layer(runId, vms)),
           Layer.provide(RunBudget.layer(runId)),
+          Layer.provide(RunEvents.layer(runId)),
           Layer.provide(models),
           Layer.provide(Layer.succeed(ProcessWorker, worker)),
           Layer.provide(BunServices.layer),

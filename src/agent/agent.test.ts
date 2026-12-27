@@ -16,7 +16,9 @@ import { TestClock } from "effect/testing";
 import { DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
 import { eventStream, startFakeRadius, usage } from "../testing/radius.ts";
+import { RunEvents } from "../run-events.ts";
 import { unlimitedBudgetLayer } from "../testing/run-budget.ts";
+import { makeFakeRunEvents } from "../testing/run-events.ts";
 import * as Agent from "./agent.ts";
 import { type FakeRequest, fakeReply, makeFakeModels } from "./fake-models.ts";
 import type { Models } from "./models.ts";
@@ -82,6 +84,7 @@ type Body = Effect.Effect<
   never,
   | Models
   | RunBudget
+  | RunEvents
   | ProcessWorker
   | Tool.HandlersFor<Toolkit.Tools<typeof toolkit>>
   | WorkflowEngine.WorkflowEngine
@@ -92,10 +95,12 @@ const environment = (
   models: Layer.Layer<Models, Config.ConfigError>,
   body: Body,
   handlers: Handlers = {},
+  events = makeFakeRunEvents(),
 ) => {
   const services = Layer.mergeAll(
     models,
     unlimitedBudgetLayer,
+    events.layer,
     Layer.succeed(ProcessWorker, {
       id: ProcessWorkerId.make("worker-1"),
       stop: Effect.die("The worker stopped"),
@@ -408,11 +413,12 @@ describe("failed requests", () => {
   const runInTestTime = (
     models: Layer.Layer<Models, Config.ConfigError>,
     body: Body,
+    events = makeFakeRunEvents(),
   ) =>
     Effect.runPromise(
       Effect.gen(function* () {
         const running = yield* Run.execute({ id: "run-1" }).pipe(
-          Effect.provide(environment(models, body)),
+          Effect.provide(environment(models, body, {}, events)),
           Effect.forkChild,
         );
         while (running.pollUnsafe() === undefined)
@@ -466,6 +472,20 @@ describe("failed requests", () => {
     await runInTestTime(models.layer, askOnce);
 
     expect(waitsOf(models.seconds)).toEqual([30]);
+  });
+
+  test("each send has its own events", async () => {
+    const events = makeFakeRunEvents();
+    const models = timed(failed(new AiError.RateLimitError({})), answered);
+
+    await runInTestTime(models.layer, askOnce, events);
+
+    expect(events.recorded.map(({ _tag }) => _tag)).toEqual([
+      "RequestStarted",
+      "RequestFailed",
+      "RequestStarted",
+      "RequestEnded",
+    ]);
   });
 
   test("a wait of hours fails the request at once", async () => {

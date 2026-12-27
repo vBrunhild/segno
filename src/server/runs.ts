@@ -1,6 +1,6 @@
 /** Saves tasks and runs, and decides if a task starts a new run. */
 import { Context, Effect, Layer, Schema } from "effect";
-import { SqlClient } from "effect/sql";
+import { SqlClient, type Statement } from "effect/sql";
 import {
   ApprovalNotFound,
   type CostLimit,
@@ -8,12 +8,15 @@ import {
   type NoRuleForKind,
   Run,
   RunEnded,
+  type RunEvent,
   type RunId,
   RunNotFound,
+  SavedRunEvent,
   type Submission,
   type UnknownWorkflow,
 } from "../api.ts";
 import type { RegisteredWorkflow, Registry } from "../registry.ts";
+import { insertEvent } from "../run-events.ts";
 import { sendApproval, sendCancel, sendLimitChanged } from "./messages.ts";
 
 const RunRow = Schema.Struct({
@@ -22,6 +25,17 @@ const RunRow = Schema.Struct({
 });
 
 const decodeRunRows = Schema.decodeUnknownEffect(Schema.Array(RunRow));
+
+const MOST_EVENTS = 1000;
+
+const decodeEvents = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      ...SavedRunEvent.fields,
+      createdAt: Schema.DateTimeUtcFromDate,
+    }),
+  ),
+);
 
 const decodeChecks = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ name: Schema.String })),
@@ -44,6 +58,12 @@ export class Runs extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<Run>>;
 
     get(id: RunId): Effect.Effect<Run, RunNotFound>;
+
+    /** The events after this number, oldest first, at most `MOST_EVENTS`. */
+    events(
+      id: RunId,
+      after: number,
+    ): Effect.Effect<ReadonlyArray<SavedRunEvent>, RunNotFound>;
 
     approve(
       id: RunId,
@@ -134,6 +154,20 @@ export class Runs extends Context.Service<
           return run;
         });
 
+        /** Saves an event with its change. Nothing can end the run in between. */
+        const recordActive = Effect.fn("Runs.recordActive")(
+          function* (id: RunId, event: RunEvent, change?: Statement.Fragment) {
+            yield* sql`SELECT 1 FROM runs WHERE id = ${id} FOR NO KEY UPDATE`;
+            yield* getActive(id);
+
+            if (change) yield* sql`UPDATE runs SET ${change} WHERE id = ${id}`;
+            yield* insertEvent(id, event);
+          },
+          sql.withTransaction,
+          Effect.catchTag("SqlError", (error) => Effect.die(error)),
+          Effect.provideService(SqlClient.SqlClient, sql),
+        );
+
         return Runs.of({
           submit: Effect.fn("Runs.submit")(function* (submission) {
             const workflow = yield* registry.resolve(submission.target);
@@ -152,6 +186,19 @@ export class Runs extends Context.Service<
 
           get,
 
+          events: Effect.fn("Runs.events")(function* (id, after) {
+            yield* get(id);
+
+            return yield* sql`
+              SELECT number, event, created_at AS "createdAt" FROM run_events
+              WHERE run_id = ${id} AND number > ${after}
+              ORDER BY number LIMIT ${MOST_EVENTS}
+            `.pipe(
+              Effect.flatMap((rows) => decodeEvents(rows)),
+              Effect.orDie,
+            );
+          }),
+
           approve: Effect.fn("Runs.approve")(function* (id, approval) {
             const run = yield* getActive(id);
 
@@ -162,6 +209,10 @@ export class Runs extends Context.Service<
             if (requests.length === 0)
               return yield* new ApprovalNotFound({ id, approval });
 
+            yield* recordActive(id, { _tag: "ApprovalGiven", approval });
+
+            // Not in a transaction: the engine repeats a failed write without a limit, and in a
+            // failed transaction each repeat fails too.
             yield* sendApproval(run, approval).pipe(
               Effect.provideService(SqlClient.SqlClient, sql),
             );
@@ -171,8 +222,10 @@ export class Runs extends Context.Service<
             function* (id, costLimit) {
               const run = yield* getActive(id);
 
-              yield* sql`UPDATE runs SET cost_limit = ${costLimit} WHERE id = ${id}`.pipe(
-                Effect.orDie,
+              yield* recordActive(
+                id,
+                { _tag: "CostLimitChanged", costLimit },
+                sql`cost_limit = ${costLimit}`,
               );
 
               const checks =
@@ -193,8 +246,10 @@ export class Runs extends Context.Service<
 
             // The engine ignores a cancel for a run that it has not started. The worker reads this
             // after the start, so one of the two always arrives.
-            yield* sql`UPDATE runs SET cancel_requested = true WHERE id = ${id}`.pipe(
-              Effect.orDie,
+            yield* recordActive(
+              id,
+              { _tag: "CancelRequested" },
+              sql`cancel_requested = true`,
             );
 
             yield* sendCancel(run).pipe(

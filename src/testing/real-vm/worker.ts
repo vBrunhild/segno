@@ -1,9 +1,8 @@
 import { Effect, Schema } from "effect";
-import { Activity } from "effect/workflow";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { runProcessWorker } from "../../process-worker.ts";
 import { RunVms } from "../../vm/run-vms.ts";
-import { implementWorkflow } from "../../workflow.ts";
+import { implementWorkflow, step } from "../../workflow.ts";
 import { SurviveStops } from "./workflow.ts";
 
 const startVm = Effect.gen(function* () {
@@ -61,7 +60,7 @@ const linesOf = (log: string) =>
 runProcessWorker([
   implementWorkflow(SurviveStops, ({ log }) =>
     Effect.gen(function* () {
-      const afterWorkerStop = yield* Activity.make({
+      const afterWorkerStop = yield* step({
         name: "survive-stops/worker-stop",
         success: Schema.String,
         execute: Effect.suspend(() =>
@@ -69,7 +68,7 @@ runProcessWorker([
         ).pipe(Effect.scoped, Effect.orDie),
       });
 
-      const afterVmStop = yield* Activity.make({
+      const afterVmStop = yield* step({
         name: "survive-stops/vm-stop",
         success: Schema.String,
         execute: Effect.suspend(() =>

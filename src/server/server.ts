@@ -35,6 +35,7 @@ const RunsHandlers = HttpApiBuilder.group(
       submit: ({ payload }) => runs.submit(payload),
       list: () => runs.list,
       get: ({ params }) => runs.get(params.id),
+      events: ({ params, query }) => runs.events(params.id, query.after ?? 0),
       approve: ({ params, payload }) =>
         runs.approve(params.id, payload.approval),
       setCostLimit: ({ params, payload }) =>

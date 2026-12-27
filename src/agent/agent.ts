@@ -13,6 +13,7 @@ import { AiError, Prompt, Response, Tool, Toolkit } from "effect/ai";
 import { Activity, DurableDeferred, WorkflowEngine } from "effect/workflow";
 import { createHash } from "node:crypto";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
+import { RunEvents } from "../run-events.ts";
 import { BASH, bashFor, type Checkout, withRestartNote } from "./bash.ts";
 import {
   type ConversationOptions,
@@ -151,6 +152,14 @@ export interface Conversation<Answer> {
  * body and replays it, so a step that is not saved yet would run a second time.
  */
 
+interface Turn {
+  readonly agent: string;
+  readonly ask: string;
+  readonly turn: number;
+}
+
+const stepOf = ({ agent, ask, turn }: Turn) => `agent/${agent}/${ask}/${turn}`;
+
 /** Saves and returns the worker that started the step first. */
 const recordStart = Effect.fn("Agent.recordStart")(function* (step: string) {
   const { id } = yield* ProcessWorker;
@@ -209,15 +218,18 @@ const waitForBudget = Effect.fn("Agent.waitForBudget")(function* (
 });
 
 const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
-  readonly agent: string;
-  readonly step: string;
+  readonly turn: Turn;
   readonly conversation: ConversationOptions;
   readonly messages: ReadonlyArray<Prompt.Message>;
   readonly toolkit: Toolkit.WithHandler<{}>;
 }) {
-  const { agent, step, conversation, messages, toolkit } = options;
+  const { turn, conversation, messages, toolkit } = options;
+  const { agent } = turn;
+  const { model } = conversation;
+  const step = `${stepOf(turn)}/request`;
   const models = yield* Models;
   const budget = yield* RunBudget;
+  const events = yield* RunEvents;
   yield* waitForBudget(step);
 
   return yield* Activity.make({
@@ -241,7 +253,7 @@ const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
       return {
         prompt: Prompt.fromResponseParts(content),
         finishReason,
-        model: conversation.model,
+        model,
         usage,
         cost: cost._tag === "Some" ? cost.value.cost : null,
       };
@@ -251,6 +263,23 @@ const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
         orElse: () => noReplyInTime,
       }),
       (send) => budget.record(step, send),
+      (send) =>
+        events
+          .record({ _tag: "RequestStarted", ...turn, model })
+          .pipe(Effect.andThen(send)),
+      Effect.tap(({ finishReason, cost, usage }) =>
+        events.record({
+          _tag: "RequestEnded",
+          ...turn,
+          finishReason,
+          cost,
+          inputTokens: usage.inputTokens.total ?? null,
+          outputTokens: usage.outputTokens.total ?? null,
+        }),
+      ),
+      Effect.tapError(({ message }) =>
+        events.record({ _tag: "RequestFailed", ...turn, reason: message }),
+      ),
       withRetries,
       Effect.mapError((error) =>
         error.reason._tag === "ContentPolicyError"
@@ -290,12 +319,15 @@ const isSafeToRepeat = (tool: Tool.Any | undefined) =>
   isReadonly(tool) || hasAnnotation(tool, Tool.Idempotent);
 
 const runTool = Effect.fn("Agent.runTool")(function* (
-  step: string,
+  turn: Turn,
+  index: number,
   call: Prompt.ToolCallPart,
   toolkit: AgentTools,
   checkout: Checkout | undefined,
 ) {
+  const step = `${stepOf(turn)}/tool/${index}`;
   const tool = findTool(toolkit, call.name);
+  const events = yield* RunEvents;
   const { id } = yield* ProcessWorker;
   const startedBy = yield* recordStart(step);
 
@@ -320,13 +352,17 @@ const runTool = Effect.fn("Agent.runTool")(function* (
   );
 
   const output = mayHaveRun ? Effect.succeed(failure(INTERRUPTED)) : handle;
+  const event = { ...turn, index, tool: call.name };
 
   return yield* Activity.make({
     name: step,
     success: ToolOutput,
     interruptRetryPolicy: NO_RETRY,
     execute: Effect.gen(function* () {
+      yield* events.record({ _tag: "ToolStarted", ...event });
       const { isFailure, result } = yield* output;
+      yield* events.record({ _tag: "ToolEnded", ...event, isFailure });
+
       if (checkout === undefined || call.name !== BASH)
         return { isFailure, result };
 
@@ -337,7 +373,7 @@ const runTool = Effect.fn("Agent.runTool")(function* (
 
 /** The results have the order of the calls. */
 const runTools = Effect.fn("Agent.runTools")(function* (
-  turn: string,
+  turn: Turn,
   calls: ReadonlyArray<Prompt.ToolCallPart>,
   toolkit: AgentTools,
   checkout: Checkout | undefined,
@@ -351,7 +387,7 @@ const runTools = Effect.fn("Agent.runTools")(function* (
     (call, index) =>
       call.name === ANSWER
         ? Effect.succeed(failure(ANSWER_REFUSED))
-        : runTool(`${turn}/tool/${index}`, call, toolkit, checkout),
+        : runTool(turn, index, call, toolkit, checkout),
     { concurrency: canRunInParallel ? "unbounded" : 1 },
   );
 });
@@ -427,7 +463,7 @@ export function make<
   }): Effect.fn.Return<
     Conversation<Answer["Type"]>,
     never,
-    Models | RunBudget | ProcessWorker | ToolServices<Tools>
+    Models | RunBudget | RunEvents | ProcessWorker | ToolServices<Tools>
   > {
     const {
       model,
@@ -436,7 +472,7 @@ export function make<
       checkout,
     } = options;
     const services = yield* Effect.context<
-      Models | RunBudget | ProcessWorker | ToolServices<Tools>
+      Models | RunBudget | RunEvents | ProcessWorker | ToolServices<Tools>
     >();
 
     const ownTools = (yield* Toolkit.make(...tools)) as unknown as AgentTools;
@@ -472,11 +508,10 @@ export function make<
       messages = [...messages, userMessage([prompt, HOW_TO_END].join("\n\n"))];
       let wasCutOff = false;
 
-      for (let turn = 1; turn <= maxTurns; turn++) {
-        const step = `agent/${agent}/${name}/${turn}`;
+      for (let number = 1; number <= maxTurns; number++) {
+        const turn = { agent, ask: name, turn: number };
         const reply = yield* sendRequest({
-          agent,
-          step: `${step}/request`,
+          turn,
           conversation,
           messages,
           toolkit: offered,
@@ -520,7 +555,7 @@ export function make<
           continue;
         }
 
-        const outputs = yield* runTools(step, calls, toolkit, checkout);
+        const outputs = yield* runTools(turn, calls, toolkit, checkout);
         messages = [
           ...messages,
           ...reply.prompt.content,

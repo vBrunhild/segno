@@ -3,17 +3,18 @@ import { Config, Effect, Layer, Schema } from "effect";
 import { MessageStorage, type Reply } from "effect/cluster";
 import { type Prompt, Tool, Toolkit } from "effect/ai";
 import { SqlClient } from "effect/sql";
-import { Activity, Workflow } from "effect/workflow";
+import { Workflow } from "effect/workflow";
 import { appendFileSync } from "node:fs";
 import * as Agent from "../agent/agent.ts";
 import { fakeReply, makeFakeModels } from "../agent/fake-models.ts";
 import { messageStorageLayer } from "../engine.ts";
 import { runProcessWorker } from "../process-worker.ts";
 import { RunVms } from "../vm/run-vms.ts";
-import { implementWorkflow, waitForApproval } from "../workflow.ts";
+import { implementWorkflow, step, waitForApproval } from "../workflow.ts";
 import {
   Approve,
   ApproveBesideAgent,
+  ApproveBesideStep,
   Background,
   Crash,
   Fail,
@@ -28,8 +29,8 @@ import {
 
 const write = (log: string, line: string) => appendFileSync(log, `${line}\n`);
 
-const step = (log: string, name: string, value: number) =>
-  Activity.make({
+const add = (log: string, name: string, value: number) =>
+  step({
     name,
     success: Schema.Finite,
     execute: Effect.gen(function* () {
@@ -40,7 +41,7 @@ const step = (log: string, name: string, value: number) =>
     }),
   });
 
-const crash = Activity.make({
+const crash = step({
   name: "crash",
   execute: Effect.sync(() => process.exit(1)),
 });
@@ -281,21 +282,42 @@ runProcessWorker(
         );
 
         const parts = yield* Effect.all(
-          [step(log, "a", 1), step(log, "b", 2), step(log, "c", 3)],
+          [add(log, "a", 1), add(log, "b", 2), add(log, "c", 3)],
           { concurrency: "unbounded" },
         );
 
         yield* waitForApproval("merge");
-        const last = yield* step(log, "d", 4);
+        const last = yield* add(log, "d", 4);
 
         return { total: parts[0] + parts[1] + parts[2] + last };
+      }),
+    ),
+
+    implementWorkflow(ApproveBesideStep, ({ log }) =>
+      Effect.gen(function* () {
+        yield* step({
+          name: "check",
+          error: Schema.String,
+          execute: Effect.logWarning("Checks", { red: 2 }).pipe(
+            Effect.annotateLogs({ file: "a.ts" }),
+            Effect.andThen(Effect.fail("2 checks are red")),
+          ),
+        }).pipe(Effect.ignore);
+
+        const slow = Effect.sync(() => write(log, "ran slow")).pipe(
+          Effect.andThen(Effect.sleep("2 seconds")),
+        );
+        yield* Effect.all(
+          [step({ name: "slow", execute: slow }), waitForApproval("merge")],
+          { concurrency: "unbounded" },
+        );
       }),
     ),
 
     implementWorkflow(Crash, () => crash),
 
     implementWorkflow(Background, ({ log }) =>
-      Activity.make({
+      step({
         name: "background",
         execute: Effect.sync(() => {
           Bun.spawn([
@@ -314,9 +336,9 @@ runProcessWorker(
     implementWorkflow(Progress, ({ log }) =>
       Effect.gen(function* () {
         for (let i = 1; i <= 7; i++) {
-          yield* step(log, `saved-${i}`, i);
+          yield* add(log, `saved-${i}`, i);
 
-          yield* Activity.make({
+          yield* step({
             name: `crash-${i}`,
             execute: Effect.sync(() => {
               if (readLog(log).includes(`crashed ${i}`)) return;
@@ -330,7 +352,7 @@ runProcessWorker(
     ),
 
     implementWorkflow(UseVm, ({ log }) =>
-      Activity.make({
+      step({
         name: "use-vm",
         success: UseVm.successSchema,
         execute: Effect.gen(function* () {
@@ -357,7 +379,7 @@ runProcessWorker(
     ),
 
     implementWorkflow(LoseVm, ({ log }) =>
-      Activity.make({
+      step({
         name: "lose-vm",
         success: LoseVm.successSchema,
         execute: Effect.gen(function* () {

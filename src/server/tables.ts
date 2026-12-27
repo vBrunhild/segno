@@ -106,6 +106,22 @@ const addCosts = Effect.gen(function* () {
   `;
 });
 
+const addRunEvents = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`ALTER TABLE runs ADD COLUMN event_count integer NOT NULL DEFAULT 0`;
+
+  yield* sql`
+    CREATE TABLE run_events (
+      run_id uuid NOT NULL REFERENCES runs (id),
+      number integer NOT NULL,
+      event json NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+      PRIMARY KEY (run_id, number)
+    )
+  `;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
@@ -114,6 +130,7 @@ export const TablesLayer = Layer.effectDiscard(
       "0003_add_virtual_machines": addVirtualMachines,
       "0004_add_end_of_runs": addEndOfRuns,
       "0005_add_costs": addCosts,
+      "0006_add_run_events": addRunEvents,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

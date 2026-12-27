@@ -1,15 +1,14 @@
 /** A worker program with the models of a real worker. */
 import { Effect } from "effect";
-import { Activity } from "effect/workflow";
 import { Models } from "../agent/models.ts";
 import { ProcessWorker } from "../process-worker-service.ts";
 import { runProcessWorker } from "../process-worker.ts";
-import { implementWorkflow } from "../workflow.ts";
+import { implementWorkflow, step } from "../workflow.ts";
 import { ShowModel } from "./workflows.ts";
 
 runProcessWorker([
   implementWorkflow(ShowModel, () =>
-    Activity.make({
+    step({
       name: "show-model",
       success: ShowModel.successSchema,
       execute: Effect.gen(function* () {

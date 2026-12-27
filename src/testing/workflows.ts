@@ -39,6 +39,12 @@ export const Approve = Workflow.make("Approve", {
   idempotencyKey,
 });
 
+/** Writes a log and fails one step, then waits for an approval while a slow step runs. */
+export const ApproveBesideStep = Workflow.make("ApproveBesideStep", {
+  payload: input,
+  idempotencyKey,
+});
+
 /** Its step stops the worker each time. */
 export const Crash = Workflow.make("Crash", { payload: input, idempotencyKey });
 

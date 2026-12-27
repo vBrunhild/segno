@@ -5,6 +5,7 @@ import { SqlClient } from "effect/sql";
 import { DurableDeferred } from "effect/workflow";
 import { CostLimit, type RunId } from "../api.ts";
 import { ProcessWorker, retryOrStop } from "../process-worker-service.ts";
+import { insertEvent } from "../run-events.ts";
 
 /** The server completes it after each change of the limit. */
 export const limitChangedSignal = (check: string) =>
@@ -44,10 +45,18 @@ export class RunBudget extends Context.Service<
 
               if (cost < limit) return true;
 
-              yield* sql`
+              const added = yield* sql`
                 INSERT INTO cost_limit_checks (run_id, name) VALUES (${runId}, ${check})
                 ON CONFLICT DO NOTHING
+                RETURNING name
               `;
+              if (added.length > 0)
+                yield* insertEvent(runId, {
+                  _tag: "CostLimitReached",
+                  cost,
+                  costLimit: limit,
+                });
+
               return false;
             },
             (check) =>
@@ -55,6 +64,7 @@ export class RunBudget extends Context.Service<
                 sql.withTransaction,
                 retryOrStop,
                 Effect.provideService(ProcessWorker, worker),
+                Effect.provideService(SqlClient.SqlClient, sql),
               ),
           ),
 

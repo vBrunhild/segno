@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
 import { startGuestProgram } from "../testing/guest.ts";
 import { unlimitedBudgetLayer } from "../testing/run-budget.ts";
+import { makeFakeRunEvents } from "../testing/run-events.ts";
 import { startFakeVmd } from "../testing/vmd.ts";
 import type { CommandResult } from "../vm/guest.ts";
 import { startVm, type Vm } from "../vm/vm.ts";
@@ -74,6 +75,7 @@ const work = (
         Layer.provide([
           models.layer,
           unlimitedBudgetLayer,
+          makeFakeRunEvents().layer,
           Layer.succeed(ProcessWorker, {
             id: ProcessWorkerId.make("worker-1"),
             stop,

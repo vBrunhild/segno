@@ -8,7 +8,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelSettings } from "../agent/settings.ts";
-import { CostLimit, RequestId, type Run, type RunId } from "../api.ts";
+import { CostLimit, RequestId, type Run, RunId } from "../api.ts";
 import { makeRegistry, registerWorkflow } from "../registry.ts";
 import { connect } from "../testing/client.ts";
 import { startGuestProgram } from "../testing/guest.ts";
@@ -19,6 +19,7 @@ import { ImageId, VmId } from "../vm/vmd.ts";
 import {
   Approve,
   ApproveBesideAgent,
+  ApproveBesideStep,
   Background,
   Crash,
   Fail,
@@ -59,6 +60,7 @@ const registry = makeRegistry({
     registerWorkflow(LoseVm, "Loses its VM"),
     registerWorkflow(UseBash, "Runs a command of an agent"),
     registerWorkflow(ApproveBesideAgent, "Waits while an agent works"),
+    registerWorkflow(ApproveBesideStep, "Waits while a step works"),
     registerWorkflow(UseAgent, "Asks an agent"),
     registerWorkflow(ShowModel, "Asks for a model"),
   ],
@@ -160,6 +162,19 @@ const approve = Effect.fn("approve")(function* (id: RunId) {
     params: { id },
     payload: { approval: "merge" },
   });
+});
+
+const eventsOf = Effect.fn("eventsOf")(function* (id: RunId, after?: number) {
+  const client = yield* connect(TOKEN);
+  const saved = yield* client.runs.events({
+    params: { id },
+    query: after === undefined ? {} : { after },
+  });
+
+  expect(saved.map(({ number }) => number)).toEqual(
+    saved.map((_, index) => (after ?? 0) + index + 1),
+  );
+  return saved.map(({ event }) => event);
 });
 
 const count = (lines: ReadonlyArray<string>, line: string) =>
@@ -798,6 +813,275 @@ test(
 );
 
 test(
+  "the events of a run show its workers, steps and approvals",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id } = yield* submit("Approve");
+        yield* waitFor(id, "suspended");
+        const before = yield* eventsOf(id);
+        yield* approve(id);
+        yield* waitFor(id, ...ended);
+
+        const beside = before.slice(1, 7).map((event) => JSON.stringify(event));
+        expect(before[0]).toEqual({ _tag: "WorkerStarted" });
+        for (const step of ["a", "b", "c"]) {
+          const started = JSON.stringify({ _tag: "StepStarted", step });
+          const ended = { _tag: "StepEnded", step, failure: null };
+
+          expect(beside).toContain(started);
+          expect(beside).toContain(JSON.stringify(ended));
+        }
+        expect(before.slice(7)).toEqual([
+          { _tag: "ApprovalRequested", approval: "merge" },
+          { _tag: "Suspended" },
+        ]);
+
+        expect(yield* eventsOf(id, before.length)).toEqual([
+          { _tag: "ApprovalGiven", approval: "merge" },
+          { _tag: "WorkerStarted" },
+          { _tag: "StepStarted", step: "d" },
+          { _tag: "StepEnded", step: "d", failure: null },
+          { _tag: "Ended", status: "succeeded", failure: null },
+        ]);
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "an approval during a step of the workflow does not run the step again",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("ApproveBesideStep");
+        yield* eventsOf(id).pipe(
+          Effect.repeat({
+            until: (events) =>
+              events.some(({ _tag }) => _tag === "ApprovalRequested"),
+            schedule: Schedule.spaced("20 millis"),
+          }),
+          Effect.timeout("10 seconds"),
+        );
+        yield* approve(id);
+
+        expect((yield* waitFor(id, ...ended)).status).toBe("succeeded");
+        expect(count(readLog(log), "ran slow")).toBe(1);
+
+        const events = yield* eventsOf(id);
+        const steps = events.filter(
+          (event) => event._tag === "StepStarted" || event._tag === "StepEnded",
+        );
+        expect(steps).toEqual([
+          { _tag: "StepStarted", step: "check" },
+          {
+            _tag: "StepEnded",
+            step: "check",
+            failure: expect.stringContaining("2 checks are red"),
+          },
+          { _tag: "StepStarted", step: "slow" },
+          { _tag: "StepEnded", step: "slow", failure: null },
+        ]);
+        expect(events.filter(({ _tag }) => _tag === "LogWritten")).toEqual([
+          {
+            _tag: "LogWritten",
+            level: "WARN",
+            message: expect.stringContaining("Checks"),
+            annotations: { file: "a.ts" },
+          },
+        ]);
+        expect(events.at(-1)).toMatchObject({ _tag: "Ended" });
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "a cancel during a step waits for its end",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("ApproveBesideStep");
+        yield* Effect.sync(() => readLog(log)).pipe(
+          Effect.repeat({
+            until: (lines) => lines.includes("ran slow"),
+            schedule: Schedule.spaced("20 millis"),
+          }),
+          Effect.timeout("10 seconds"),
+        );
+        const before = yield* eventsOf(id);
+
+        const client = yield* connect(TOKEN);
+        yield* client.runs.cancel({ params: { id } });
+        expect((yield* waitFor(id, ...ended)).status).toBe("cancelled");
+
+        const after = (yield* eventsOf(id, before.length)).filter(
+          ({ _tag }) => _tag !== "LogWritten" && _tag !== "ApprovalRequested",
+        );
+        expect(after).toMatchObject([
+          { _tag: "CancelRequested" },
+          { _tag: "StepEnded", step: "slow", failure: null },
+          { _tag: "Ended", status: "cancelled" },
+        ]);
+        expect(count(readLog(log), "ran slow")).toBe(1);
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "an approval arrives after a failed write of the database",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id } = yield* submit("Approve");
+        yield* waitFor(id, "suspended");
+
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE SEQUENCE writes`;
+        yield* sql`
+          CREATE FUNCTION fail_first() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN
+            IF nextval('writes') = 1 THEN RAISE 'write rejected'; END IF;
+            RETURN NEW;
+          END $$
+        `;
+        yield* sql`
+          CREATE TRIGGER fail_first BEFORE INSERT ON runs_v1_messages
+          FOR EACH ROW EXECUTE FUNCTION fail_first()
+        `;
+
+        yield* approve(id).pipe(Effect.timeout("10 seconds"));
+
+        expect((yield* waitFor(id, ...ended)).status).toBe("succeeded");
+      }),
+    ),
+  30_000,
+);
+
+test(
+  "a request that waits for the end of the run changes nothing",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id } = yield* submit("Approve");
+        yield* waitFor(id, "suspended");
+        const before = yield* eventsOf(id);
+
+        const client = yield* connect(TOKEN);
+        const costLimit = CostLimit.make(1);
+        const requests = Effect.all(
+          [
+            Effect.flip(approve(id)),
+            Effect.flip(client.runs.cancel({ params: { id } })),
+            Effect.flip(
+              client.runs.setCostLimit({
+                params: { id },
+                payload: { costLimit },
+              }),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.delay("200 millis"));
+
+        const sql = yield* SqlClient.SqlClient;
+        const end =
+          sql`UPDATE runs SET status = 'succeeded', ended_at = now() WHERE id = ${id}`.pipe(
+            Effect.andThen(Effect.sleep("1 second")),
+            sql.withTransaction,
+          );
+
+        const [errors] = yield* Effect.all([requests, end], {
+          concurrency: "unbounded",
+        });
+        expect(errors.map(({ _tag }) => _tag)).toEqual([
+          "RunEnded",
+          "RunEnded",
+          "RunEnded",
+        ]);
+        expect(yield* eventsOf(id)).toEqual(before);
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "the events of an agent show its requests and tools",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { run } = yield* useAgent();
+        const events = yield* eventsOf(run.id);
+
+        const first = { agent: "sender", ask: "work", turn: 1 };
+        const second = { ...first, turn: 2 };
+        const request = (turn: typeof first, cost: number) => [
+          { _tag: "RequestStarted", ...turn, model: "model-a" },
+          {
+            _tag: "RequestEnded",
+            ...turn,
+            finishReason: "tool-calls",
+            cost,
+            inputTokens: expect.any(Number),
+            outputTokens: expect.any(Number),
+          },
+        ];
+        const tool = (index: number, name: string) => [
+          { _tag: "ToolStarted", ...first, index, tool: name },
+          {
+            _tag: "ToolEnded",
+            ...first,
+            index,
+            tool: name,
+            isFailure: false,
+          },
+        ];
+
+        expect(events).toEqual([
+          { _tag: "WorkerStarted" },
+          ...request(first, 0.25),
+          ...tool(0, "read"),
+          ...tool(1, "send"),
+          ...tool(2, "put"),
+          ...request(second, 0.5),
+          { _tag: "Ended", status: "succeeded", failure: null },
+        ] as typeof events);
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "the events of a run show its crashes and its end",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id } = yield* submit("Crash");
+        const { failure } = yield* waitFor(id, ...ended);
+        const events = yield* eventsOf(id);
+
+        const crashes = [1, 2, 3, 4, 5].flatMap((crashes) => [
+          { _tag: "WorkerStarted" },
+          { _tag: "StepStarted", step: "crash" },
+          { _tag: "WorkerCrashed", crashes, exitCode: 1 },
+        ]);
+        expect(events).toEqual([
+          ...crashes,
+          { _tag: "Ended", status: "failed", failure },
+        ] as typeof events);
+
+        const client = yield* connect(TOKEN);
+        const unknown = RunId.make(crypto.randomUUID());
+        const error = yield* Effect.flip(
+          client.runs.events({ params: { id: unknown }, query: {} }),
+        );
+        expect(error._tag).toBe("RunNotFound");
+      }),
+    ),
+  20_000,
+);
+
+test(
   "a run waits at its cost limit and continues after a higher limit",
   () =>
     withProcessWorkers(
@@ -834,6 +1118,16 @@ test(
         });
         expect(requests()).toHaveLength(2);
         expect(count(readLog(log), "ran send")).toBe(1);
+
+        const limits = (yield* eventsOf(id)).filter(({ _tag }) =>
+          _tag.startsWith("CostLimit"),
+        );
+        expect(limits).toEqual([
+          { _tag: "CostLimitReached", cost: 0.25, costLimit: 0.2 },
+          { _tag: "CostLimitChanged", costLimit: 0.25 },
+          { _tag: "CostLimitReached", cost: 0.25, costLimit: 0.25 },
+          { _tag: "CostLimitChanged", costLimit: 0.3 },
+        ] as typeof limits);
 
         const error = yield* Effect.flip(setCostLimit(1));
         expect(error._tag).toBe("RunEnded");

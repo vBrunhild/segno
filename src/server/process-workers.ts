@@ -14,6 +14,7 @@ import { modelEnvironment, type ModelSettings } from "../agent/settings.ts";
 import { RunId } from "../api.ts";
 import { selectRunsWithWork, selectSavedSteps } from "../engine.ts";
 import { EXIT_LOCKED } from "../process-worker.ts";
+import { insertEvent } from "../run-events.ts";
 import { vmEnvironment, type VmSettings } from "../vm/settings.ts";
 
 const MAX_CRASHES = 5;
@@ -32,7 +33,7 @@ const decodeIds = Schema.decodeUnknownEffect(
 );
 
 const decodeCrashes = Schema.decodeUnknownEffect(
-  Schema.Tuple([Schema.Struct({ crashes: Schema.Int })]),
+  Schema.Array(Schema.Struct({ crashes: Schema.Int })),
 );
 
 export const processWorkersLayer = (options: {
@@ -84,20 +85,48 @@ export const processWorkersLayer = (options: {
         );
       }, Effect.scoped);
 
-      const recordCrash = Effect.fn("ProcessWorkers.recordCrash")(function* (
+      /** Returns the number of crashes since the last saved step, or nothing for an ended run. */
+      const saveCrash = Effect.fn("ProcessWorkers.saveCrash")(function* (
         runId: RunId,
         exitCode: number | undefined,
       ) {
         const savedSteps = sql`(${selectSavedSteps(sql, runId)})`;
 
         // A saved step is progress, so the count starts again.
-        const [{ crashes }] = yield* sql`
+        const [counted] = yield* sql`
           UPDATE runs
           SET crashes = CASE WHEN ${savedSteps} > saved_steps THEN 1 ELSE crashes + 1 END,
               saved_steps = ${savedSteps}
-          WHERE id = ${runId}
+          WHERE id = ${runId} AND ended_at IS NULL
           RETURNING crashes
         `.pipe(Effect.flatMap((rows) => decodeCrashes(rows)));
+        if (counted === undefined) return undefined;
+
+        const { crashes } = counted;
+
+        yield* insertEvent(runId, {
+          _tag: "WorkerCrashed",
+          crashes,
+          exitCode: exitCode ?? null,
+        });
+        if (crashes < MAX_CRASHES) return crashes;
+
+        const failure = `The worker crashed ${crashes} times without saving a step`;
+        yield* sql`
+          UPDATE runs SET status = 'failed', failure = ${failure}, ended_at = now()
+          WHERE id = ${runId}
+        `;
+        yield* insertEvent(runId, { _tag: "Ended", status: "failed", failure });
+
+        return crashes;
+      }, sql.withTransaction);
+
+      const recordCrash = Effect.fn("ProcessWorkers.recordCrash")(function* (
+        runId: RunId,
+        exitCode: number | undefined,
+      ) {
+        const crashes = yield* saveCrash(runId, exitCode);
+        if (crashes === undefined) return;
 
         yield* Effect.logWarning("Worker crashed").pipe(
           Effect.annotateLogs({
@@ -106,15 +135,6 @@ export const processWorkersLayer = (options: {
             exitCode: exitCode ?? "none, stopped by a signal",
           }),
         );
-
-        if (crashes >= MAX_CRASHES) {
-          yield* sql`
-            UPDATE runs
-            SET status = 'failed', failure = ${`The worker crashed ${crashes} times without saving a step`}, ended_at = now()
-            WHERE id = ${runId}
-          `;
-          return;
-        }
 
         yield* Effect.sleep(`${crashes * 200} millis`);
       });

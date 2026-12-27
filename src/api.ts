@@ -58,6 +58,72 @@ export const Run = Schema.Struct({
 });
 export type Run = typeof Run.Type;
 
+const agentTurn = {
+  agent: Schema.String,
+  ask: Schema.String,
+  turn: Schema.Int,
+};
+
+/** What happened in a run. It has no prompts and no results of tools, because the steps have them. */
+export const RunEvent = Schema.TaggedUnion({
+  WorkerStarted: {},
+
+  /** The exit code is null if a signal stopped the worker. */
+  WorkerCrashed: { crashes: Schema.Int, exitCode: Schema.NullOr(Schema.Int) },
+  Suspended: {},
+  Ended: {
+    status: Schema.Literals(["succeeded", "failed", "cancelled"]),
+    failure: Schema.NullOr(Schema.String),
+  },
+
+  ApprovalRequested: { approval: Schema.String },
+  ApprovalGiven: { approval: Schema.String },
+  CancelRequested: {},
+  CostLimitReached: { cost: Schema.Finite, costLimit: CostLimit },
+  CostLimitChanged: { costLimit: CostLimit },
+
+  StepStarted: { step: Schema.String },
+  StepEnded: { step: Schema.String, failure: Schema.NullOr(Schema.String) },
+
+  RequestStarted: { ...agentTurn, model: Schema.String },
+  RequestEnded: {
+    ...agentTurn,
+    finishReason: Schema.String,
+    cost: Schema.NullOr(Schema.Finite),
+    inputTokens: Schema.NullOr(Schema.Finite),
+    outputTokens: Schema.NullOr(Schema.Finite),
+  },
+  RequestFailed: { ...agentTurn, reason: Schema.String },
+
+  /** The index is the place of the call in the reply of the model. */
+  ToolStarted: { ...agentTurn, index: Schema.Int, tool: Schema.String },
+  ToolEnded: {
+    ...agentTurn,
+    index: Schema.Int,
+    tool: Schema.String,
+    isFailure: Schema.Boolean,
+  },
+
+  LogWritten: {
+    level: Schema.String,
+    message: Schema.String,
+    annotations: Schema.Record(Schema.String, Schema.String),
+  },
+});
+export type RunEvent = typeof RunEvent.Type;
+
+/** The first event of a run has the number 1. */
+const EventNumber = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: 2 ** 31 - 1 }),
+);
+
+export const SavedRunEvent = Schema.Struct({
+  number: EventNumber,
+  createdAt: Schema.DateTimeUtcFromString,
+  event: RunEvent,
+});
+export type SavedRunEvent = typeof SavedRunEvent.Type;
+
 export const Submission = Schema.Struct({
   /** A retry with the same ID returns the same run. */
   requestId: RequestId,
@@ -139,6 +205,17 @@ export class Api extends HttpApi.make("segno").add(
       HttpApiEndpoint.get("get", "/:id", {
         params: { id: RunId },
         success: Run,
+        error: RunNotFound,
+      }),
+      /** At most 1000 events, oldest first. Ask again after the last number for more. */
+      HttpApiEndpoint.get("events", "/:id/events", {
+        params: { id: RunId },
+        query: {
+          after: Schema.optionalKey(
+            Schema.FiniteFromString.pipe(Schema.decodeTo(EventNumber)),
+          ),
+        },
+        success: Schema.Array(SavedRunEvent),
         error: RunNotFound,
       }),
       HttpApiEndpoint.post("approve", "/:id/approve", {

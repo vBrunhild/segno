@@ -13,7 +13,7 @@ An approval interrupts the body of the workflow and replays it. A step of the wo
 
 ## Tasks
 
-- [ ] Decide how a workflow author gets the same protection, for example a `step` function in `src/workflow.ts` that Segno exports in place of `Activity.make`.
-- [ ] Test it with an approval during such a step.
+- [x] Decide how a workflow author gets the same protection, for example a `step` function in `src/workflow.ts` that Segno exports in place of `Activity.make`.
+- [x] Test it with an approval during such a step.
 - [ ] Keep a VM open until its running steps end. If a workflow starts `ask` with `Effect.forkChild` and an approval arrives during `bash`, the body closes its VM first, and the run fails. Nothing runs twice.
-- [ ] Correct guarantee 2 in `docs/design.md`.
+- [x] Correct guarantee 2 in `docs/design.md`.
