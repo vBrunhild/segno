@@ -1192,6 +1192,114 @@ describe("compaction", () => {
     ]);
   });
 
+  const SUGGESTION = "This message is from Segno";
+
+  const suggestionsIn = (request: FakeRequest | undefined) =>
+    messagesOf(request).flatMap((message) =>
+      message.role === "user"
+        ? message.content.flatMap((part) =>
+            part.type === "text" && part.text.startsWith(SUGGESTION)
+              ? [part.text]
+              : [],
+          )
+        : [],
+    );
+
+  /** The numbers of suggestions in each request. */
+  const suggestionCounts = (models: ReturnType<typeof scripted>) =>
+    models.requests.map((request) => suggestionsIn(request).length);
+
+  const look7 = { calls: [lookAt("7000")] };
+  const looks7 = (count: number) => Array.from({ length: count }, () => look7);
+
+  test("Segno suggests a fold after 50,000 tokens, and the agent can follow it", async () => {
+    const models = scripted(
+      ...looks7(8),
+      { calls: [compress([1, 5])] },
+      ...looks7(4),
+      { calls: [compress([6, 10])] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    expect(suggestionCounts(models)).toEqual([
+      ...Array.from({ length: 8 }, () => 0),
+      ...Array.from({ length: 6 }, () => 1),
+      0,
+    ]);
+    const text = lastText(models.requests[8]);
+    expect(text).toContain("- Turns 1 to 5: about 35,000 tokens\n");
+    expect(text).not.toContain("xxx");
+    expect(lastResults(models.requests[9])[0]?.isFailure).toBe(false);
+    expect(suggestionsIn(models.requests[13])).toEqual([text]);
+  });
+
+  test("an ignored suggestion comes again after another 50,000 tokens", async () => {
+    const models = scripted(...looks7(16), { calls: [answer(1)] });
+
+    await run(models.layer, asking("one"), longLooks);
+
+    expect(suggestionCounts(models)).toEqual([
+      ...Array.from({ length: 8 }, () => 0),
+      ...Array.from({ length: 8 }, () => 1),
+      2,
+    ]);
+    expect(lastText(models.requests[16])).toContain(
+      "- Turns 1 to 13: about 91,000 tokens\n",
+    );
+  });
+
+  test("after a fold, the growth counts from the turn of the fold", async () => {
+    const models = scripted(
+      ...looks7(6),
+      { calls: [compress([1, 3])] },
+      ...looks7(8),
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    expect(suggestionCounts(models)).toEqual([
+      ...Array.from({ length: 15 }, () => 0),
+      1,
+    ]);
+    expect(lastText(models.requests[15])).toContain("- Turns 4 to 12: about");
+  });
+
+  test("a suggestion waits until a turn can be folded", async () => {
+    const huge = { calls: [lookAt("20000")] };
+    const models = scripted(huge, huge, huge, huge, { calls: [answer(1)] });
+
+    await run(models.layer, asking("one"), longLooks);
+
+    expect(suggestionCounts(models)).toEqual([0, 0, 0, 0, 1]);
+    expect(lastText(models.requests[4])).toContain(
+      "- Turn 1: about 20,000 tokens\n",
+    );
+  });
+
+  test("a resumed run has the same suggestion once", async () => {
+    const models = scripted(
+      ...looks7(8),
+      { calls: [answer(1)] },
+      { calls: [answer(2)] },
+    );
+    const body: Body = Effect.gen(function* () {
+      const conversation = yield* worker.start({ model: "model-a" });
+      yield* conversation.ask({ name: "one", prompt: "One" });
+      yield* DurableDeferred.await(gate);
+      return yield* conversation.ask({ name: "two", prompt: "Two" });
+    }).pipe(Effect.orDie);
+
+    await runThroughGate(models.layer, body, longLooks);
+
+    const before = messagesOf(models.requests[8]);
+    const after = messagesOf(models.requests[9]);
+    expect(after.slice(0, before.length)).toEqual([...before]);
+    expect(suggestionsIn(models.requests[9])).toHaveLength(1);
+  });
+
   test("a resumed run has the same folds", async () => {
     const models = scripted(
       ...looks(5),

@@ -20,4 +20,6 @@ bun check
 
 Run `bun fmt` to format the code.
 
+Segno uses adapted text of [acp-kernel](https://github.com/ranxianglei/acp-kernel) and [billion-context](https://github.com/ranxianglei/billion-context), see [the third-party notices](THIRD_PARTY_NOTICES.md).
+
 This project was created using `bun init` in bun v1.4.5. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.

@@ -16,8 +16,8 @@ The design is in `docs/design.md`, section Compaction.
 
 - [x] Reviewed plan
 - [x] The tools `compress` and `restore`
-- [ ] The suggestion to fold
+- [x] The suggestion to fold
 - [x] The error `ConversationTooLong`
-- [ ] Licence notice for the text from billion-context
+- [x] Licence notice for the text from billion-context
 
 `segno-44cbf` compares ways to shorten the context.

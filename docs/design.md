@@ -259,7 +259,7 @@ If all calls of a reply are marked `Tool.Readonly`, they run in parallel. Otherw
 
 A long conversation costs more with each turn, and at some point it does not fit into the model. The agent can therefore fold finished work into a summary. The agent chooses the turns and writes the summary. Code enforces the limits and never calls a model.
 
-The idea and parts of the instructions come from the kernel of [billion-context](https://github.com/ranxianglei/billion-context) (MIT). Segno has its own small version, because its saved steps already solve much of what the kernel does.
+The idea and parts of the instructions come from [acp-kernel](https://github.com/ranxianglei/acp-kernel), the kernel of [billion-context](https://github.com/ranxianglei/billion-context), see [the third-party notices](../THIRD_PARTY_NOTICES.md). Segno has its own small version, because its saved steps already solve much of what the kernel does.
 
 | Tool | Effect |
 | --- | --- |
@@ -271,7 +271,7 @@ Segno adds both tools to each agent. It numbers the turns of a conversation over
 A fold works like this:
 
 1. The conversation grew by about 50,000 tokens since the last suggestion or fold.
-2. Segno adds a suggestion to the next message. It lists the ranges that the agent can fold with their sizes, and the rules for a good summary.
+2. Segno adds a suggestion as its own message after the turn. It lists the ranges that the agent can fold with their sizes, and the rules for a good summary.
 3. The agent calls `compress`, or continues its work. A suggestion is not an order.
 4. From the next request on, a short note replaces the folded turns. The note names the turn that has the summary.
 
@@ -369,7 +369,7 @@ A reviewer therefore gets its own checkout of the commit, in its own VM. Its cha
 
 ### Not in the first version of the loop
 
-- Skills, and a shorter context for long conversations.
+- Skills.
 - Messages from a person while the agent works.
 - A fallback model, and a change of the provider during a conversation. A saved reply can contain data that only its provider accepts.
 
@@ -549,6 +549,7 @@ Segno does not use Redis, because Postgres covers the queue and the notification
 - A live workflow is trusted code, because the user approved it. A draft is not trusted and runs only in a sandbox.
 - Agent answers are not trusted. Segno validates each answer against its schema. If an agent reads text from other people, such as an email, code decides who gets the result.
 - Repository content can contain instructions that attack an agent. Each agent gets only the tools that its role needs.
+- Text from a file or a website never gets the role of the user through a fold. The summary stays in a call of the agent, and a suggestion contains only numbers of turns, their sizes and fixed rules.
 - A directory is not a security boundary. The `bash` tool of an agent therefore always runs in a sandbox, see [the roadmap](roadmap.md#sandbox).
 
 A source with input from other people, such as GitHub issues, needs an authorization rule before Segno supports it. An email can start only the workflow that the settings name for it.
