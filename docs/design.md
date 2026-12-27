@@ -264,7 +264,7 @@ The idea and parts of the instructions come from the kernel of [billion-context]
 | Tool | Effect |
 | --- | --- |
 | `compress` | Folds one or more ranges of turns. Each range has a first turn, a last turn and a summary. |
-| `restore` | Returns the original text of folded turns as a tool result. The turns stay folded. |
+| `restore` | Returns the original text of one folded turn as a tool result, without reasoning. The turn stays folded. |
 
 Segno adds both tools to each agent. It numbers the turns of a conversation over all `ask` calls. The agent sees the number at the end of each tool result, such as `[Turn 4]`. Run events and step names have their own number, which starts again for each `ask`.
 

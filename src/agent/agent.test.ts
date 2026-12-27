@@ -174,6 +174,7 @@ describe("the answer", () => {
       "change",
       "compress",
       "look",
+      "restore",
     ]);
   });
 
@@ -732,6 +733,7 @@ describe("tools", () => {
     expect(agentWith(Tool.make("answer"))).toThrow('"answer"');
     expect(agentWith(Tool.make("bash"))).toThrow('"bash"');
     expect(agentWith(Tool.make("compress"))).toThrow('"compress"');
+    expect(agentWith(Tool.make("restore"))).toThrow('"restore"');
     expect(agentWith(Tool.make("pay", { needsApproval: true }))).toThrow(
       "approval",
     );
@@ -1107,6 +1109,86 @@ describe("compaction", () => {
       ...turns(3, 5),
       noteOf("turn 6", 10),
       ...turns(7, 10),
+    ]);
+  });
+
+  const restore = (turn: number) => ({ name: "restore", params: { turn } });
+
+  test("a folded turn can be read again and stays folded", async () => {
+    const models = scripted(
+      { ...longLook, text: "First, the notes." },
+      ...looks(4),
+      { calls: [compress([1, 2])] },
+      { calls: [restore(1)] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    expect(lastResults(models.requests[7])).toEqual([
+      {
+        name: "restore",
+        isFailure: false,
+        result: [
+          { type: "text", text: "First, the notes." },
+          { type: "tool-call", name: "look", params: { at: "6000" } },
+          {
+            type: "tool-result",
+            name: "look",
+            isFailure: false,
+            result: "x".repeat(24_000),
+          },
+        ],
+      },
+    ]);
+    expect(shapeOf(models.requests[7])).toEqual([
+      "system",
+      "Prompt one",
+      noteOf("turns 1 to 2", 6),
+      ...turns(3, 7),
+    ]);
+  });
+
+  test("a restored turn has its summary, but no reasoning", async () => {
+    const replies = [
+      ...looks(5).map((reply) => fakeReply(reply)),
+      [
+        {
+          type: "reasoning" as const,
+          text: "A secret thought",
+          metadata: { radius: { signature: "a-signature" } },
+        },
+        ...fakeReply({ calls: [compress([1, 2, "Read both files."])] }),
+      ],
+      ...looks(3).map((reply) => fakeReply(reply)),
+      fakeReply({ calls: [compress([1, 6, "Read six files."])] }),
+      fakeReply({ calls: [restore(6)] }),
+      fakeReply({ calls: [answer(1)] }),
+    ];
+    const models = makeFakeModels(() => Effect.succeed(replies.shift()!));
+
+    await run(models.layer, asking("one"), longLooks);
+
+    const [result] = lastResults(models.requests[11]);
+    const text = JSON.stringify(result);
+    expect(result?.isFailure).toBe(false);
+    expect(text).toContain("Read both files.");
+    expect(text).not.toContain("A secret thought");
+    expect(text).not.toContain("a-signature");
+  });
+
+  test("a turn that is not folded cannot be restored", async () => {
+    const models = scripted(
+      ...looks(1),
+      { calls: [restore(1), restore(99)] },
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    expect(lastResults(models.requests[2])).toEqual([
+      { name: "restore", isFailure: true, result: "Turn 1 is not folded." },
+      { name: "restore", isFailure: true, result: "Turn 99 is not folded." },
     ]);
   });
 

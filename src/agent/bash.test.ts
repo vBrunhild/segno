@@ -194,11 +194,12 @@ test("only an agent with a checkout has bash", async () => {
     return [...models.requests[0]!.tools].sort();
   };
 
-  expect(await toolsWith()).toEqual(["answer", "compress"]);
+  expect(await toolsWith()).toEqual(["answer", "compress", "restore"]);
   expect(await toolsWith(fakeVm().checkout)).toEqual([
     "answer",
     "bash",
     "compress",
+    "restore",
   ]);
 });
 

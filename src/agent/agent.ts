@@ -506,10 +506,14 @@ export function make<
     const outputForSegno = ({ name, params }: Prompt.ToolCallPart) => {
       if (name === ANSWER) return failure(ANSWER_REFUSED);
 
-      const folded = transcript.compress(params);
-      return Result.isSuccess(folded)
-        ? { isFailure: false, result: folded.success }
-        : failure(folded.failure);
+      const output: Result.Result<Schema.Json, string> =
+        name === compactionTools.compress.name
+          ? transcript.compress(params)
+          : transcript.restore(params);
+
+      return Result.isSuccess(output)
+        ? { isFailure: false, result: output.success }
+        : failure(output.failure);
     };
 
     const answerOf = Effect.fn("Agent.ask")(function* (

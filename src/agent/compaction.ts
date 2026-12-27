@@ -16,6 +16,9 @@ type Range = typeof Range.Type;
 const Compress = Schema.Struct({ ranges: Schema.Array(Range) });
 const decodeCompress = Schema.decodeUnknownResult(Compress);
 
+const Restore = Schema.Struct({ turn: Schema.Int });
+const decodeRestore = Schema.decodeUnknownResult(Restore);
+
 /** Segno answers these tools without a step, because a replay gives the same results. */
 export const compactionTools = {
   compress: Tool.make("compress", {
@@ -27,6 +30,11 @@ export const compactionTools = {
       "The next request after a fold is more expensive, so prefer one large fold to many small ones.",
     ].join(" "),
     parameters: Compress,
+  }),
+  restore: Tool.make("restore", {
+    description:
+      "Returns the original text of one folded turn. The turn stays folded. You can call this tool several times.",
+    parameters: Restore,
   }),
 } as const;
 
@@ -71,6 +79,37 @@ const sum = (numbers: ReadonlyArray<number>) =>
 
 const turnsOf = ({ first, last }: { first: number; last: number }) =>
   first === last ? `turn ${first}` : `turns ${first} to ${last}`;
+
+/** What the agent said, called and read. Reasoning and the messages of Segno are left out. */
+const partsForAgent = (message: Prompt.Message): ReadonlyArray<Schema.Json> => {
+  if (message.role !== "assistant" && message.role !== "tool") return [];
+
+  return message.content.flatMap((part): ReadonlyArray<Schema.Json> => {
+    switch (part.type) {
+      case "text":
+        return [{ type: part.type, text: part.text }];
+      case "tool-call":
+        return [
+          {
+            type: part.type,
+            name: part.name,
+            params: part.params as Schema.Json,
+          },
+        ];
+      case "tool-result":
+        return [
+          {
+            type: part.type,
+            name: part.name,
+            isFailure: part.isFailure,
+            result: part.result as Schema.Json,
+          },
+        ];
+      default:
+        return [];
+    }
+  });
+};
 
 const isInside = (turn: number, { first, last }: Fold | Range) =>
   first <= turn && turn <= last;
@@ -202,5 +241,22 @@ export const makeTranscript = (instructions: string) => {
     );
   };
 
-  return { addRequest, addTurn, messages, compress };
+  const restore = (params: unknown): Result.Result<Schema.Json, string> => {
+    const decoded = decodeRestore(params);
+    if (Result.isFailure(decoded)) return Result.fail(decoded.failure.message);
+
+    const { turn } = decoded.success;
+    const entry = entries.find(
+      (candidate) => candidate._tag === "Turn" && candidate.number === turn,
+    );
+    const isFolded = folds.some((fold) => isInside(turn, fold));
+    if (entry?._tag !== "Turn" || !isFolded)
+      return Result.fail(`Turn ${turn} is not folded.`);
+
+    return Result.succeed(
+      entry.messages.flatMap((message) => partsForAgent(message)),
+    );
+  };
+
+  return { addRequest, addTurn, messages, compress, restore };
 };
