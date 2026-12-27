@@ -171,6 +171,14 @@ describe("the answer", () => {
     ]);
   });
 
+  test("each request says how to end the work", async () => {
+    const models = scripted({ calls: [answer(3)] });
+
+    await run(models.layer, askOnce);
+
+    expect(lastText(models.requests[0])).toContain("call the tool `answer`");
+  });
+
   test("an invalid answer goes back with the reason", async () => {
     const models = scripted(
       { calls: [answer("three")] },
@@ -236,7 +244,7 @@ describe("a conversation", () => {
     expect(messagesOf(models.requests[1]).slice(0, 2)).toEqual([
       ...messagesOf(models.requests[0]),
     ]);
-    expect(lastText(models.requests[1])).toBe("Two");
+    expect(lastText(models.requests[1])).toStartWith("Two");
   });
 
   test("each conversation has its own session ID", async () => {

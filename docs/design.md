@@ -242,7 +242,7 @@ One turn is one request to the model and the tool calls of its reply:
 3. It runs the tool calls of the reply and saves each result as a step.
 4. It adds the reply and the results to the conversation, and starts the next turn.
 
-The loop ends only when the agent calls the tool `answer`. Segno adds this tool to each agent, and its input schema is the output schema of the agent. This works in the same way with each model provider.
+The loop ends only when the agent calls the tool `answer`. Segno adds this tool to each agent, and its input schema is the output schema of the agent. This works in the same way with each model provider. Segno also adds a sentence to each request of the workflow that tells the agent to call `answer`. It cannot force the call, because new Claude models refuse that.
 
 | Reply of the model | What Segno does |
 | --- | --- |

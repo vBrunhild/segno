@@ -67,6 +67,9 @@ const LONGEST_WAIT = Duration.minutes(5);
 /** By default, the engine runs a step up to 11 times if it ends in an interrupt. */
 const NO_RETRY = Schedule.recurs(0);
 
+/** In each request of a workflow, because new Claude models refuse a forced tool call. */
+const HOW_TO_END =
+  "When the work is done, call the tool `answer` with your result. Do not write the result as text first.";
 const CONTINUE = "Continue, or call the tool `answer` with your result.";
 const CUT_OFF =
   "The token limit cut off your reply. Nothing of it ran. Send a shorter reply.";
@@ -466,7 +469,7 @@ export function make<
         .slice(0, 32);
       const conversation = { model, thinking, promptCache, sessionId };
 
-      messages = [...messages, userMessage(prompt)];
+      messages = [...messages, userMessage([prompt, HOW_TO_END].join("\n\n"))];
       let wasCutOff = false;
 
       for (let turn = 1; turn <= maxTurns; turn++) {
