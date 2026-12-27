@@ -12,12 +12,12 @@ blocked_by:
     - segno-ls46j
 ---
 
-The design is in `docs/design.md`, section Compaction. Until it is built, a conversation that is too long fails with `ModelFailed`.
+The design is in `docs/design.md`, section Compaction.
 
-- [ ] Reviewed plan
+- [x] Reviewed plan
 - [ ] The tools `compress` and `restore`
 - [ ] The suggestion to fold
-- [ ] The error `ConversationTooLong`
+- [x] The error `ConversationTooLong`
 - [ ] Licence notice for the text from billion-context
 
 `segno-44cbf` compares ways to shorten the context.

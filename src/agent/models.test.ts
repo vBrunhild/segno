@@ -4,7 +4,12 @@ import { type AiError, Prompt, Tool, Toolkit } from "effect/ai";
 import { checkModelsContract } from "../testing/models-contract.ts";
 import { eventStream, startFakeRadius, usage } from "../testing/radius.ts";
 import { fakeReply, makeFakeModels } from "./fake-models.ts";
-import { type ConversationOptions, Models, Thinking } from "./models.ts";
+import {
+  type ConversationOptions,
+  isConversationTooLong,
+  Models,
+  Thinking,
+} from "./models.ts";
 import { radiusModelsLayer } from "./radius-models.ts";
 
 const tools = Toolkit.make(
@@ -343,6 +348,46 @@ describe("a failed request to Radius", () => {
 
     expect(error.reason._tag).toBe(tag as typeof error.reason._tag);
     expect(error.isRetryable).toBe(isRetryable);
+  });
+
+  test.each([
+    "prompt is too long: 213462 tokens > 200000 maximum",
+    "Your input exceeds the context window of this model",
+    "This model's maximum context length is 131072 tokens",
+    "The input token count (1196265) exceeds the maximum number of tokens allowed (1048575)",
+  ])('with the event "%s" is too long', async (errorMessage) => {
+    radius.nextAnswers.push(
+      eventStream([{ type: "error", reason: "error", errorMessage }]),
+    );
+
+    const error = await failureOf();
+
+    expect(isConversationTooLong(error.reason)).toBe(true);
+    expect(error.isRetryable).toBe(false);
+  });
+
+  test.each([
+    [400, "prompt is too long: 213462 tokens > 200000 maximum", true],
+    [413, "No", true],
+    [400, "No", false],
+    [429, "prompt is too long: 213462 tokens > 200000 maximum", false],
+  ])(
+    'with the status %i and the message "%s" is too long: %s',
+    async (status, message, expected) => {
+      radius.nextAnswers.push(
+        Response.json({ error: { message } }, { status }),
+      );
+
+      const { reason } = await failureOf();
+
+      expect(isConversationTooLong(reason)).toBe(expected);
+    },
+  );
+
+  test("with the status 413 and no JSON is too long", async () => {
+    radius.nextAnswers.push(new Response("<html>", { status: 413 }));
+
+    expect(isConversationTooLong((await failureOf()).reason)).toBe(true);
   });
 
   test.each([

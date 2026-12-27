@@ -17,6 +17,7 @@ import { RunEvents } from "../run-events.ts";
 import { BASH, bashFor, type Checkout, withRestartNote } from "./bash.ts";
 import {
   type ConversationOptions,
+  isConversationTooLong,
   Models,
   type PromptCache,
   type Thinking,
@@ -46,13 +47,24 @@ export class ReplyRefused extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ReplyRefused", { agent: Schema.String }) {}
 
-const RequestError = Schema.Union([ModelFailed, ReplyRefused]);
+/** The conversation does not fit into the model. */
+export class ConversationTooLong extends Schema.TaggedError<
+  ConversationTooLong,
+  { readonly brand: unique symbol }
+>()("ConversationTooLong", { agent: Schema.String, reason: Schema.String }) {}
+
+const RequestError = Schema.Union([
+  ModelFailed,
+  ReplyRefused,
+  ConversationTooLong,
+]);
 
 export const AskError = Schema.Union([
   ModelFailed,
   ReplyRefused,
   ReplyCutOff,
   TooManyTurns,
+  ConversationTooLong,
 ]);
 export type AskError = typeof AskError.Type;
 
@@ -281,11 +293,14 @@ const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
         events.record({ _tag: "RequestFailed", ...turn, reason: message }),
       ),
       withRetries,
-      Effect.mapError((error) =>
-        error.reason._tag === "ContentPolicyError"
-          ? new ReplyRefused({ agent })
-          : new ModelFailed({ agent, reason: error.message }),
-      ),
+      Effect.mapError(({ reason, message }) => {
+        if (reason._tag === "ContentPolicyError")
+          return new ReplyRefused({ agent });
+        if (isConversationTooLong(reason))
+          return new ConversationTooLong({ agent, reason: message });
+
+        return new ModelFailed({ agent, reason: message });
+      }),
     ),
   }).pipe(Effect.uninterruptible);
 });

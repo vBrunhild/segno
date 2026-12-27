@@ -26,7 +26,12 @@ import {
   HttpClientRequest,
   type HttpClientResponse,
 } from "effect/http";
-import { type ConversationOptions, Models, TurnLabel } from "./models.ts";
+import {
+  type ConversationOptions,
+  conversationTooLong,
+  Models,
+  TurnLabel,
+} from "./models.ts";
 import { ModelSettings } from "./settings.ts";
 
 const RADIUS_URL = "https://radius.pi.dev/v1/messages";
@@ -341,6 +346,8 @@ const toRequestBody = (
 
 const QUOTA =
   /insufficient_quota|quota|billing|available balance|insufficient balance/i;
+const TOO_LONG =
+  /prompt (?:is )?too long|input is too long|exceeds max length|request_too_large|context window|context[ _]length|context size|maximum (?:prompt length|allowed input length)|input token count.*exceeds|reduce the length of the messages|model token limit|^413\b/i;
 const CONTENT_POLICY =
   /content_filter|content filter|content policy|refused to complete|stopped with: sensitive/i;
 const TEMPORARY =
@@ -352,6 +359,7 @@ const reasonFromMessage = (description: string): AiError.AiErrorReason => {
     return new AiError.QuotaExhaustedError({
       metadata: { radius: { description } },
     });
+  if (TOO_LONG.test(description)) return conversationTooLong(description);
   if (CONTENT_POLICY.test(description))
     return new AiError.ContentPolicyError({ description });
   if (TEMPORARY.test(description))
@@ -391,8 +399,11 @@ const reasonFromResponse = Effect.fn("reasonFromResponse")(function* (
     onSome: ({ error }) => error.message,
   });
 
+  if (status === 413) return conversationTooLong(description);
   if (status !== 429)
-    return AiError.reasonFromHttpStatus({ status, description });
+    return TOO_LONG.test(description)
+      ? conversationTooLong(description)
+      : AiError.reasonFromHttpStatus({ status, description });
 
   if (QUOTA.test(description)) return reasonFromMessage(description);
 

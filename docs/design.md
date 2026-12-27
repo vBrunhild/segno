@@ -303,7 +303,7 @@ If a conversation still does not fit, `ask` fails with `ConversationTooLong`. A 
 | `ReplyRefused` | The provider blocked the reply with a content filter. |
 | `ReplyCutOff` | The token limit cut off two replies in sequence. |
 | `TooManyTurns` | The agent reached its turn limit without a valid answer. |
-| `ConversationTooLong` | The conversation does not fit into the model. Not built yet, see [Compaction](#compaction). |
+| `ConversationTooLong` | The conversation does not fit into the model. See [Compaction](#compaction). |
 
 Segno sends a request at most 5 times, with a longer wait before each retry. It retries only errors that can go away, such as a rate limit or a network error. A wrong key or an invalid request fails at once. If the provider asks for a wait of more than 5 minutes, the request also fails at once. A request without a complete reply after 10 minutes counts as a network error.
 
@@ -363,7 +363,7 @@ A reviewer therefore gets its own checkout of the commit, in its own VM. Its cha
 
 ### Not in the first version of the loop
 
-- Skills, and a shorter context for long conversations. If the conversation is too long for the model, `ask` fails with `ModelFailed`.
+- Skills, and a shorter context for long conversations.
 - Messages from a person while the agent works.
 - A fallback model, and a change of the provider during a conversation. A saved reply can contain data that only its provider accepts.
 

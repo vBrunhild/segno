@@ -1,5 +1,5 @@
-import { Context, type Effect, Schema } from "effect";
-import type { AiError, LanguageModel } from "effect/ai";
+import { Context, type Effect, Equal, Schema } from "effect";
+import { AiError, type LanguageModel } from "effect/ai";
 
 export const Thinking = Schema.Literals([
   "minimal",
@@ -27,6 +27,19 @@ export interface ConversationOptions {
  */
 export const TurnLabel = Schema.Struct({ turn: Schema.Int });
 
+const TOO_LONG = { conversationTooLong: true };
+
+export const conversationTooLong = (description: string) =>
+  new AiError.InvalidRequestError({
+    description,
+    metadata: { segno: TOO_LONG },
+  });
+
+export const isConversationTooLong = (reason: AiError.AiErrorReason) =>
+  reason._tag === "InvalidRequestError" &&
+  Equal.equals(reason.metadata["segno"], TOO_LONG);
+
+/** An implementation fails with `conversationTooLong` if the messages do not fit into the model. */
 export class Models extends Context.Service<
   Models,
   {

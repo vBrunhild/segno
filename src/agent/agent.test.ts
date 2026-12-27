@@ -21,7 +21,7 @@ import { unlimitedBudgetLayer } from "../testing/run-budget.ts";
 import { makeFakeRunEvents } from "../testing/run-events.ts";
 import * as Agent from "./agent.ts";
 import { type FakeRequest, fakeReply, makeFakeModels } from "./fake-models.ts";
-import type { Models } from "./models.ts";
+import { conversationTooLong, type Models } from "./models.ts";
 import { radiusModelsLayer } from "./radius-models.ts";
 import type { RunBudget } from "./run-budget.ts";
 
@@ -533,34 +533,38 @@ describe("failed requests", () => {
     }
   });
 
-  test("a resumed run keeps the error, and the conversation continues", async () => {
-    const invalid = failed(
-      new AiError.InvalidRequestError({ description: "bad" }),
-    );
-    const models = timed(invalid, answered);
-    const errors: Array<Agent.AskError> = [];
-    const body: Body = Effect.gen(function* () {
-      const conversation = yield* start;
-      const error = yield* conversation
-        .ask({ name: "first", prompt: "One" })
-        .pipe(Effect.flip);
-      errors.push(error);
+  test.each([
+    ["ModelFailed", new AiError.InvalidRequestError({ description: "bad" })],
+    ["ConversationTooLong", conversationTooLong("bad")],
+  ] as const)(
+    "a resumed run keeps %s, and the conversation continues",
+    async (tag, reason) => {
+      const models = timed(failed(reason), answered);
+      const errors: Array<Agent.AskError> = [];
+      const body: Body = Effect.gen(function* () {
+        const conversation = yield* start;
+        const error = yield* conversation
+          .ask({ name: "first", prompt: "One" })
+          .pipe(Effect.flip);
+        errors.push(error);
 
-      yield* DurableDeferred.await(gate);
-      return yield* conversation.ask({ name: "second", prompt: "Two" });
-    }).pipe(Effect.orDie);
+        yield* DurableDeferred.await(gate);
+        return yield* conversation.ask({ name: "second", prompt: "Two" });
+      }).pipe(Effect.orDie);
 
-    expect(await runThroughGate(models.layer, body)).toEqual({ count: 1 });
+      expect(await runThroughGate(models.layer, body)).toEqual({ count: 1 });
 
-    expect(errors).toHaveLength(2);
-    expect(errors[1]).toEqual(errors[0]!);
-    expect(errors[0]).toMatchObject({
-      agent: "helper",
-      reason: expect.stringContaining("bad"),
-    });
-    expect(models.requests).toHaveLength(2);
-    expect(rolesOf(models.requests[1])).toEqual(["system", "user", "user"]);
-  });
+      expect(errors).toHaveLength(2);
+      expect(errors[1]).toEqual(errors[0]!);
+      expect(errors[0]).toMatchObject({
+        _tag: tag,
+        agent: "helper",
+        reason: expect.stringContaining("bad"),
+      });
+      expect(models.requests).toHaveLength(2);
+      expect(rolesOf(models.requests[1])).toEqual(["system", "user", "user"]);
+    },
+  );
 });
 
 describe("tools", () => {
