@@ -35,7 +35,7 @@ A typical workflow prepares a checkout, asks a worker agent, runs the checks and
 | Agent definitions and agent loop | Typed answers, a conversation that continues after a rework, and retries after a failure of the model API. |
 | Radius as the model provider | The workflow chooses the model, the thinking level and the prompt cache of each conversation. |
 | `bash` for agents | Only in the sandbox. The first version has no file tools. An experiment decides if they are worth adding (`segno-237uz`). |
-| Compaction | An agent can take many turns for one answer. |
+| Compaction | The agent folds finished turns into summaries. See [the design](design.md#compaction). |
 | Cost of each reply | An event. Radius reports the cost. The price list is for providers that report only tokens, so it can wait for the first of them. |
 
 ## Stage 2: sources and notifications

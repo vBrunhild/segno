@@ -34,6 +34,7 @@ Compare on the test set:
 1. Full context
 2. Placeholders for old tool results
 3. CliffCompaction
+4. Folds that the agent chooses and summarises (`segno-qavp1`)
 
 Measure success, cost, cached tokens, time, and how often the agent reads the same file again.
 
@@ -43,7 +44,7 @@ Adopt the cheapest method that does not solve fewer tasks than the full context,
 
 ## Notes
 
-Add a summary by a model only if a conversation still does not fit.
+The fourth method is the design of Segno. This experiment checks if it is better than the fixed rules. It needs a budget that is agreed with the user.
 
 ## Result
 

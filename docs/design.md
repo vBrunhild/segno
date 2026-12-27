@@ -25,7 +25,6 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 - Workers on more than one machine. Each worker would then need its own copy of the checkout, with Git commits to move the progress.
 - A router or an orchestrator agent that chooses the workflow. This can be a separate project that uses Segno.
 - An agent that writes workflows.
-- Custom context compression, such as billion-context. Simple compaction is enough for short agent conversations.
 
 ## Terms
 
@@ -256,6 +255,44 @@ Each of these replies uses one turn, so the turn limit also ends a loop that mak
 
 If all calls of a reply are marked `Tool.Readonly`, they run in parallel. Otherwise all calls run one after another. The results are always in the order of the calls.
 
+### Compaction
+
+A long conversation costs more with each turn, and at some point it does not fit into the model. The agent can therefore fold finished work into a summary. The agent chooses the turns and writes the summary. Code enforces the limits and never calls a model.
+
+The idea and parts of the instructions come from the kernel of [billion-context](https://github.com/ranxianglei/billion-context) (MIT). Segno has its own small version, because its saved steps already solve much of what the kernel does.
+
+| Tool | Effect |
+| --- | --- |
+| `compress` | Folds one or more ranges of turns. Each range has a first turn, a last turn and a summary. |
+| `restore` | Returns the original text of folded turns as a tool result. The turns stay folded. |
+
+Segno adds both tools to each agent. It numbers the turns of a conversation, and the agent sees the number of each turn.
+
+A fold works like this:
+
+1. The conversation grew by about 50,000 tokens since the last suggestion or fold.
+2. Segno adds a suggestion to the next message. It lists the ranges that the agent can fold with their sizes, and the rules for a good summary.
+3. The agent calls `compress`, or continues its work. A suggestion is not an order.
+4. From the next request on, a short note replaces the folded turns. The note names the turn that has the summary.
+
+The rules for a summary come with the suggestion and not with the instructions, so a short conversation does not pay for them.
+
+Code enforces these limits:
+
+- A fold contains whole turns. A tool call and its result stay together.
+- The requests of the workflow always stay in full. The last three turns also stay.
+- A range has at least 5,000 tokens, and its summary is shorter than the range.
+- A range that contains a turn with an earlier summary replaces that summary. The new summary must include what is still important.
+- If one range is not valid, Segno folds nothing, and the agent gets the reason.
+
+The summary stays in the `compress` call of the agent. It is not sent twice, and text from a file or a website never looks like a request of the workflow.
+
+Compaction needs no saved state of its own. The `compress` call is part of a saved reply, and the sizes come from saved replies and results. A replay therefore builds the same folds without a request to a model. The original turns stay in the database.
+
+Each fold changes the start of the conversation, so the provider must process the rest again without its cache. Small folds can therefore cost more than they save.
+
+If a conversation still does not fit, `ask` fails with `ConversationTooLong`. A summary can also lose a detail that matters later. The experiment `segno-44cbf` compares this design with the full context and with fixed rules that need no summary.
+
 ### Failures of an agent
 
 `ask` fails with one of these errors, and the workflow decides what to do:
@@ -266,6 +303,7 @@ If all calls of a reply are marked `Tool.Readonly`, they run in parallel. Otherw
 | `ReplyRefused` | The provider blocked the reply with a content filter. |
 | `ReplyCutOff` | The token limit cut off two replies in sequence. |
 | `TooManyTurns` | The agent reached its turn limit without a valid answer. |
+| `ConversationTooLong` | The conversation does not fit into the model. Not built yet, see [Compaction](#compaction). |
 
 Segno sends a request at most 5 times, with a longer wait before each retry. It retries only errors that can go away, such as a rate limit or a network error. A wrong key or an invalid request fails at once. If the provider asks for a wait of more than 5 minutes, the request also fails at once. A request without a complete reply after 10 minutes counts as a network error.
 
@@ -507,7 +545,7 @@ A source with input from other people, such as GitHub issues, needs an authoriza
 | --- | --- |
 | The workflow, cluster and AI modules of Effect are unstable | Pin exact versions. Keep each integration in one folder. Run the worker tests before an upgrade. |
 | An Effect upgrade changes the run tables while old runs are unfinished | Give each layout its own table prefix. Not tested yet. |
-| Segno must write its own agent loop and compaction | Start with a small set of tools and short conversations. |
+| Segno must write its own agent loop and compaction | Start with a small set of tools. Compaction uses a design that others have tested, and an experiment compares it with the full context. |
 | A package does not work inside a bundle | Effect works, see [Spikes](#spikes). Packages with native or WebAssembly files are not tested. |
 | The price list is wrong or not available | Save the prices with each reply. The settings can set a price. |
 | A new server does not work with an old bundle | Keep the shared tables small and compatible. Stop the run with a clear reason. |
