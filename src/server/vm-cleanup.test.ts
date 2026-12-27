@@ -58,8 +58,8 @@ const addVm = Effect.fn(function* (
       : new Date(Date.now() - run.endedDaysAgo * 24 * 60 * 60 * 1000);
 
   yield* sql`
-    INSERT INTO runs (id, workflow, work_key, attempt, status, input, ended_at)
-    VALUES (${id}, 'w', ${id}, 1, ${run.status}, '{}', ${endedAt})
+    INSERT INTO runs (id, workflow, work_key, attempt, status, input, cost_limit, ended_at)
+    VALUES (${id}, 'w', ${id}, 1, ${run.status}, '{}', 5, ${endedAt})
   `;
   yield* sql`
     INSERT INTO virtual_machines (run_id, name, image) VALUES (${id}, 'main', ${IMAGE})

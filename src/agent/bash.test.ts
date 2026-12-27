@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
 import { startGuestProgram } from "../testing/guest.ts";
+import { unlimitedBudgetLayer } from "../testing/run-budget.ts";
 import { startFakeVmd } from "../testing/vmd.ts";
 import type { CommandResult } from "../vm/guest.ts";
 import { startVm, type Vm } from "../vm/vm.ts";
@@ -72,6 +73,7 @@ const work = (
       ).pipe(
         Layer.provide([
           models.layer,
+          unlimitedBudgetLayer,
           Layer.succeed(ProcessWorker, {
             id: ProcessWorkerId.make("worker-1"),
             stop,

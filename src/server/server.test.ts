@@ -13,7 +13,7 @@ import {
 import { HttpClient } from "effect/http";
 import { SqlClient } from "effect/sql";
 import { Workflow } from "effect/workflow";
-import { RequestId, type RunId, type Submission } from "../api.ts";
+import { CostLimit, RequestId, type RunId, type Submission } from "../api.ts";
 import { makeRegistry, registerWorkflow } from "../registry.ts";
 import { connect } from "../testing/client.ts";
 import { startPostgres } from "../testing/postgres.ts";
@@ -30,6 +30,14 @@ const registry = makeRegistry({
       }),
       "Fixes an issue",
     ),
+    registerWorkflow(
+      Workflow.make("Research", {
+        payload: { topic: Schema.String },
+        idempotencyKey: ({ topic }) => topic,
+      }),
+      "Researches a topic",
+      { costLimit: CostLimit.make(20) },
+    ),
   ],
   rules: { bug: "Fix" },
 });
@@ -45,7 +53,11 @@ async function withServer<A, E>(
   body: Effect.Effect<A, E, HttpClient.HttpClient | SqlClient.SqlClient>,
 ): Promise<A> {
   const { url } = await postgres.createDatabase();
-  const layer = apiLayer(registry, Redacted.make(TOKEN)).pipe(
+  const layer = apiLayer({
+    registry,
+    token: Redacted.make(TOKEN),
+    defaultCostLimit: CostLimit.make(5),
+  }).pipe(
     Layer.provideMerge(PgClient.layer({ url: Redacted.make(url) })),
     Layer.provideMerge(BunHttpServer.layerTest),
     Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, "None")),
@@ -245,3 +257,24 @@ test("the server does not start with an invalid image ID", async () => {
 
   expect(error).toContain("SEGNO_VM_IMAGES");
 });
+
+test("a workflow can have its own cost limit", () =>
+  withServer(
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      const usual = yield* client.runs.submit({ payload: submission() });
+      const expensive = yield* client.runs.submit({
+        payload: submission({
+          target: { by: "workflow", name: "Research" },
+          input: { topic: "owls" },
+        }),
+      });
+
+      expect(usual.run).toMatchObject({
+        cost: 0,
+        isCostComplete: true,
+        costLimit: 5,
+      });
+      expect(expensive.run).toMatchObject({ costLimit: 20 });
+    }),
+  ));

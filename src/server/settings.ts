@@ -1,5 +1,6 @@
 import { Config, Schema } from "effect";
 import { ModelSettings } from "../agent/settings.ts";
+import { CostLimit } from "../api.ts";
 import { VmSettings } from "../vm/settings.ts";
 
 /** Read once at the start, so a missing or invalid setting stops the server. */
@@ -19,6 +20,9 @@ export const Settings = Config.all({
     ),
     "SEGNO_PORT",
   ).pipe(Config.withDefault(4747)),
+  costLimit: Config.schema(CostLimit, "SEGNO_COST_LIMIT").pipe(
+    Config.withDefault(CostLimit.make(5)),
+  ),
   vms: VmSettings,
   models: ModelSettings,
 });

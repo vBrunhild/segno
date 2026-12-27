@@ -44,8 +44,8 @@ async function withVmd<A, E>(
         const sql = yield* SqlClient.SqlClient;
         for (const id of [RUN, OTHER_RUN])
           yield* sql`
-            INSERT INTO runs (id, workflow, work_key, attempt, status, input)
-            VALUES (${id}, 'w', ${id}, 1, 'running', '{}')
+            INSERT INTO runs (id, workflow, work_key, attempt, status, input, cost_limit)
+            VALUES (${id}, 'w', ${id}, 1, 'running', '{}', 5)
           `;
 
         yield* body(vmd);

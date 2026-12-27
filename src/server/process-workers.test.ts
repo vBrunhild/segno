@@ -8,7 +8,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelSettings } from "../agent/settings.ts";
-import { RequestId, type Run, type RunId } from "../api.ts";
+import { CostLimit, RequestId, type Run, type RunId } from "../api.ts";
 import { makeRegistry, registerWorkflow } from "../registry.ts";
 import { connect } from "../testing/client.ts";
 import { startGuestProgram } from "../testing/guest.ts";
@@ -83,12 +83,14 @@ async function withProcessWorkers<A, E>(
     readonly command?: ReadonlyArray<string>;
     readonly vms?: VmSettings;
     readonly models?: ModelSettings;
+    readonly costLimit?: CostLimit;
   } = {},
 ): Promise<A> {
   const {
     command = PROCESS_WORKER,
     vms = { socket: "/nonexistent", images: {} },
     models = { radiusApiKey: Option.none() },
+    costLimit = CostLimit.make(5),
   } = options;
 
   const { url } = await postgres.createDatabase();
@@ -100,7 +102,13 @@ async function withProcessWorkers<A, E>(
     vms,
     models,
   }).pipe(
-    Layer.provideMerge(apiLayer(registry, Redacted.make(TOKEN))),
+    Layer.provideMerge(
+      apiLayer({
+        registry,
+        token: Redacted.make(TOKEN),
+        defaultCostLimit: costLimit,
+      }),
+    ),
     Layer.provide(BunServices.layer),
     Layer.provideMerge(PgClient.layer({ url: databaseUrl })),
     Layer.provideMerge(BunHttpServer.layerTest),
@@ -680,7 +688,12 @@ test.each([
       Effect.gen(function* () {
         const { run, lines } = yield* useAgent({ crash });
 
-        expect(run).toMatchObject({ status: "succeeded", result });
+        expect(run).toMatchObject({
+          status: "succeeded",
+          result,
+          cost: 0.75,
+          isCostComplete: crash !== "request",
+        });
         expect(count(lines, "worker")).toBe(2);
         expect(count(lines, "ran read")).toBe(reads);
         expect(count(lines, "ran send")).toBe(1);
@@ -762,6 +775,7 @@ test(
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const { run } = yield* useAgent();
+        expect(run).toMatchObject({ cost: 0.75, isCostComplete: true });
 
         const rows = yield* sql`
           SELECT r.payload::json #> '{value,exit,value}' AS reply FROM runs_v1_replies r
@@ -778,14 +792,53 @@ test(
             },
           },
         ]);
-
-        const starts = yield* sql`
-          SELECT payload::json->>'name' AS name FROM runs_v1_messages
-          WHERE entity_id = ${run.id}
-            AND payload::json->>'name' LIKE 'agent/sender/work/%/request/start'
-        `;
-        expect(starts).toHaveLength(2);
       }),
     ),
   20_000,
+);
+
+test(
+  "a run waits at its cost limit and continues after a higher limit",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const client = yield* connect(TOKEN);
+        const { id, log } = yield* submit("UseAgent");
+        const requests = () =>
+          readLog(log).filter((line) => line.startsWith("request "));
+        const setCostLimit = (dollars: number) =>
+          client.runs.setCostLimit({
+            params: { id },
+            payload: { costLimit: CostLimit.make(dollars) },
+          });
+
+        expect(yield* waitFor(id, "suspended", ...ended)).toMatchObject({
+          status: "suspended",
+          cost: 0.25,
+          costLimit: 0.2,
+        });
+
+        yield* setCostLimit(0.25);
+        yield* Effect.sleep("2 seconds");
+        expect((yield* waitFor(id, "suspended", ...ended)).status).toBe(
+          "suspended",
+        );
+        expect(count(readLog(log), "worker")).toBe(2);
+        expect(requests()).toHaveLength(1);
+
+        yield* setCostLimit(0.3);
+        expect(yield* waitFor(id, ...ended)).toMatchObject({
+          status: "succeeded",
+          cost: 0.75,
+          costLimit: 0.3,
+        });
+        expect(requests()).toHaveLength(2);
+        expect(count(readLog(log), "ran send")).toBe(1);
+
+        const error = yield* Effect.flip(setCostLimit(1));
+        expect(error._tag).toBe("RunEnded");
+      }),
+      { costLimit: CostLimit.make(0.2) },
+    ),
+  30_000,
 );

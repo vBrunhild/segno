@@ -2,6 +2,7 @@
 import { Effect, Schema } from "effect";
 import type { Workflow } from "effect/workflow";
 import {
+  type CostLimit,
   InvalidInput,
   NoRuleForKind,
   type Submission,
@@ -11,6 +12,9 @@ import {
 export type RegisteredWorkflow = {
   readonly name: string;
   readonly description: string;
+
+  /** Undefined if the workflow uses the default limit of the server. */
+  readonly costLimit: CostLimit | undefined;
 
   /** Validates the input and returns the key that identifies the work. */
   readonly workKey: (input: Schema.Json) => Effect.Effect<string, InvalidInput>;
@@ -31,6 +35,7 @@ export function registerWorkflow<
     readonly payloadSchema: { readonly DecodingServices: never };
   },
   description: string,
+  options: { readonly costLimit?: CostLimit } = {},
 ): RegisteredWorkflow {
   const decode = Schema.decodeUnknownEffect(
     Schema.toCodecJson(workflow.payloadSchema),
@@ -39,6 +44,7 @@ export function registerWorkflow<
   return {
     name: workflow._tag,
     description,
+    costLimit: options.costLimit,
     workKey: (input) =>
       decode(input).pipe(
         Effect.map((payload) => workflow.idempotencyKey(payload)),

@@ -13,8 +13,8 @@ See "Cost limit" in `docs/design.md`. Radius reports the cost of each reply, so 
 
 First, with Radius:
 
-- [ ] Suspend a run at its cost limit
-- [ ] Show the cost as incomplete when a request was interrupted
+- [x] Suspend a run at its cost limit
+- [x] Show the cost as incomplete when a request was interrupted
 
 Before the first provider that reports only tokens, download prices from `https://models.dev/api.json` each day:
 

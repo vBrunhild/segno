@@ -10,7 +10,7 @@ import {
   Stream,
 } from "effect";
 import { AiError, Prompt, Response, Tool, Toolkit } from "effect/ai";
-import { Activity, WorkflowEngine } from "effect/workflow";
+import { Activity, DurableDeferred, WorkflowEngine } from "effect/workflow";
 import { createHash } from "node:crypto";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
 import { BASH, bashFor, type Checkout, withRestartNote } from "./bash.ts";
@@ -20,6 +20,7 @@ import {
   type PromptCache,
   type Thinking,
 } from "./models.ts";
+import { limitChangedSignal, RunBudget } from "./run-budget.ts";
 
 export class TooManyTurns extends Schema.TaggedError<
   TooManyTurns,
@@ -171,15 +172,8 @@ const noReplyInTime = Effect.fail(
 const withRetries = Effect.fn("Agent.withRetries")(function* <A, R>(
   send: Effect.Effect<A, AiError.AiError, R>,
 ) {
-  const sendInTime = send.pipe(
-    Effect.timeoutOrElse({
-      duration: REPLY_LIMIT,
-      orElse: () => noReplyInTime,
-    }),
-  );
-
   for (const wait of RETRY_WAITS) {
-    const reply = yield* Effect.result(sendInTime);
+    const reply = yield* Effect.result(send);
     if (Result.isSuccess(reply)) return reply.success;
 
     const { isRetryable, retryAfter = Duration.zero } = reply.failure;
@@ -189,7 +183,26 @@ const withRetries = Effect.fn("Agent.withRetries")(function* <A, R>(
     yield* Effect.sleep(Duration.max(wait, retryAfter));
   }
 
-  return yield* sendInTime;
+  return yield* send;
+});
+
+/** Suspends the run while it is at its cost limit. */
+const waitForBudget = Effect.fn("Agent.waitForBudget")(function* (
+  step: string,
+) {
+  const budget = yield* RunBudget;
+
+  for (let attempt = 1; ; attempt++) {
+    const check = `${step}/budget/${attempt}`;
+    const isAllowed = yield* Activity.make({
+      name: check,
+      success: Schema.Boolean,
+      execute: budget.allowsRequest(check),
+    }).pipe(Effect.uninterruptible);
+    if (isAllowed) return;
+
+    yield* DurableDeferred.await(limitChangedSignal(check));
+  }
 });
 
 const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
@@ -201,7 +214,8 @@ const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
 }) {
   const { agent, step, conversation, messages, toolkit } = options;
   const models = yield* Models;
-  yield* recordStart(step);
+  const budget = yield* RunBudget;
+  yield* waitForBudget(step);
 
   return yield* Activity.make({
     name: step,
@@ -229,6 +243,11 @@ const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
         cost: cost._tag === "Some" ? cost.value.cost : null,
       };
     }).pipe(
+      Effect.timeoutOrElse({
+        duration: REPLY_LIMIT,
+        orElse: () => noReplyInTime,
+      }),
+      (send) => budget.record(step, send),
       withRetries,
       Effect.mapError((error) =>
         error.reason._tag === "ContentPolicyError"
@@ -405,7 +424,7 @@ export function make<
   }): Effect.fn.Return<
     Conversation<Answer["Type"]>,
     never,
-    Models | ProcessWorker | ToolServices<Tools>
+    Models | RunBudget | ProcessWorker | ToolServices<Tools>
   > {
     const {
       model,
@@ -414,7 +433,7 @@ export function make<
       checkout,
     } = options;
     const services = yield* Effect.context<
-      Models | ProcessWorker | ToolServices<Tools>
+      Models | RunBudget | ProcessWorker | ToolServices<Tools>
     >();
 
     const ownTools = (yield* Toolkit.make(...tools)) as unknown as AgentTools;

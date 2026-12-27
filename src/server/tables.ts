@@ -79,6 +79,33 @@ const addEndOfRuns = Effect.gen(function* () {
   `;
 });
 
+const addCosts = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`ALTER TABLE runs ADD COLUMN cost_limit double precision NOT NULL DEFAULT 5`;
+  yield* sql`ALTER TABLE runs ALTER COLUMN cost_limit DROP DEFAULT`;
+
+  // The cost is null until it is known.
+  yield* sql`
+    CREATE TABLE model_requests (
+      id uuid PRIMARY KEY,
+      run_id uuid NOT NULL REFERENCES runs (id),
+      step text NOT NULL,
+      cost double precision,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+  yield* sql`CREATE INDEX model_requests_run ON model_requests (run_id)`;
+
+  yield* sql`
+    CREATE TABLE cost_limit_checks (
+      run_id uuid NOT NULL REFERENCES runs (id),
+      name text NOT NULL,
+      PRIMARY KEY (run_id, name)
+    )
+  `;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
@@ -86,6 +113,7 @@ export const TablesLayer = Layer.effectDiscard(
       "0002_add_workers": addWorkers,
       "0003_add_virtual_machines": addVirtualMachines,
       "0004_add_end_of_runs": addEndOfRuns,
+      "0005_add_costs": addCosts,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

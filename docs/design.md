@@ -154,15 +154,17 @@ A fix in a service does not reach unfinished runs. The same is true for another 
 
 ### Cost limit
 
-The default cost limit is $5 for each run. The settings file can change the default, and a workflow can set its own limit.
+The default cost limit is $5 for each run. The setting `SEGNO_COST_LIMIT` changes the default, and a workflow can set its own limit.
 
-Segno checks the limit before each request to a model. When the run reaches the limit, it is suspended. The user then raises the limit or cancels the run. One request can go past the limit.
+Segno checks the limit before each request to a model. When the run reaches the limit, it is suspended. The user then raises the limit or cancels the run. One request can go past the limit. If agents work at the same time, one request of each agent can go past it.
+
+A new limit that is not higher than the cost changes nothing: the run stays suspended. While a run is suspended, its VM is stopped, as during an approval.
 
 Radius reports the cost of each reply in dollars, and Segno saves that cost. Other providers can report only tokens. For them, Segno calculates the cost:
 
 1. The server downloads the price list from `https://models.dev/api.json` each day and saves it in Postgres. If the download fails, Segno keeps the last list and shows its age.
 2. The worker calculates the cost of each model reply. It saves the cost and the prices in the same step as the reply.
-3. If a worker dies during a request, the provider can bill a reply that Segno never received. Segno then shows the cost of the run as incomplete.
+3. If a worker dies during a request, the provider can bill a reply that Segno never received. Segno then shows the cost of the run as incomplete. The same is true for a request that ended with an error, unless the provider refused it before a model read it, for example because of a rate limit.
 
 If the provider reports no cost, and the model has no price in the list or in the settings, the run does not start. A calculated cost does not include discounts or taxes.
 
@@ -273,7 +275,8 @@ The conversation stays after an error. The workflow can continue it with another
 
 | Step | Saved data |
 | --- | --- |
-| Start of a request or a tool call | The ID of the worker that started it |
+| Start of a tool call | The ID of the worker that started it |
+| Check of the cost limit | If the next request is allowed |
 | Model reply | The complete reply, the reason why it ended, the model, the tokens and the cost. Also the prices, if Segno calculated the cost |
 | Tool result | The result that the agent gets, and if it is an error |
 

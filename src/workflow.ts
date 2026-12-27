@@ -16,6 +16,7 @@ import {
   WorkflowEngine,
 } from "effect/workflow";
 import type { Models } from "./agent/models.ts";
+import type { RunBudget } from "./agent/run-budget.ts";
 import type { RunId } from "./api.ts";
 import { shardGroupOfRun } from "./engine.ts";
 import { type ProcessWorker, retryOrStop } from "./process-worker-service.ts";
@@ -54,6 +55,7 @@ export type RunnableWorkflow = {
     | SqlClient.SqlClient
     | RunVms
     | Models
+    | RunBudget
     | ProcessWorker
   >;
 
@@ -93,6 +95,7 @@ export function implementWorkflow<
     | SqlClient.SqlClient
     | RunVms
     | Models
+    | RunBudget
     | ProcessWorker
     | Scope.Scope
   >,

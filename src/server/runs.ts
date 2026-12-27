@@ -3,6 +3,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import {
   ApprovalNotFound,
+  type CostLimit,
   type InvalidInput,
   type NoRuleForKind,
   Run,
@@ -12,8 +13,8 @@ import {
   type Submission,
   type UnknownWorkflow,
 } from "../api.ts";
-import type { Registry } from "../registry.ts";
-import { sendApproval, sendCancel } from "./messages.ts";
+import type { RegisteredWorkflow, Registry } from "../registry.ts";
+import { sendApproval, sendCancel, sendLimitChanged } from "./messages.ts";
 
 const RunRow = Schema.Struct({
   ...Run.fields,
@@ -21,6 +22,10 @@ const RunRow = Schema.Struct({
 });
 
 const decodeRunRows = Schema.decodeUnknownEffect(Schema.Array(RunRow));
+
+const decodeChecks = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ name: Schema.String })),
+);
 
 const decodeRuns = Effect.flatMap((rows: unknown) => decodeRunRows(rows));
 
@@ -45,23 +50,32 @@ export class Runs extends Context.Service<
       approval: string,
     ): Effect.Effect<void, RunNotFound | RunEnded | ApprovalNotFound>;
 
+    /** The run continues if it waits for a higher limit. */
+    setCostLimit(
+      id: RunId,
+      costLimit: CostLimit,
+    ): Effect.Effect<void, RunNotFound | RunEnded>;
+
     /** Returns when the request is saved. A worker then runs the finalizers. */
     cancel(id: RunId): Effect.Effect<void, RunNotFound | RunEnded>;
   }
 >()("segno/server/Runs") {
-  static readonly layer = (registry: Registry) =>
+  static readonly layer = (registry: Registry, defaultCostLimit: CostLimit) =>
     Layer.effect(
       Runs,
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
 
         const columns = sql.literal(
-          `runs.id, runs.workflow, runs.attempt, runs.status, runs.input, runs.result, runs.failure, runs.created_at AS "createdAt"`,
+          `runs.id, runs.workflow, runs.attempt, runs.status, runs.input, runs.result, runs.failure, runs.created_at AS "createdAt",
+          runs.cost_limit AS "costLimit",
+          (SELECT coalesce(sum(cost), 0) FROM model_requests WHERE run_id = runs.id) AS cost,
+          NOT EXISTS (SELECT 1 FROM model_requests WHERE run_id = runs.id AND cost IS NULL) AS "isCostComplete"`,
         );
 
         const save = Effect.fn("Runs.save")(function* (
           submission: Submission,
-          workflow: string,
+          { name: workflow, costLimit }: RegisteredWorkflow,
           workKey: string,
         ) {
           // Submissions for the same work wait for each other, so only one of them starts a run.
@@ -86,8 +100,8 @@ export class Runs extends Context.Service<
           const [run] = reuse
             ? [latest]
             : yield* sql`
-                INSERT INTO runs (workflow, work_key, attempt, status, input)
-                VALUES (${workflow}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json)
+                INSERT INTO runs (workflow, work_key, attempt, status, input, cost_limit)
+                VALUES (${workflow}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json, ${costLimit ?? defaultCostLimit})
                 RETURNING ${columns}
               `.pipe(decodeRuns);
 
@@ -125,7 +139,7 @@ export class Runs extends Context.Service<
             const workflow = yield* registry.resolve(submission.target);
             const workKey = yield* workflow.workKey(submission.input);
 
-            return yield* save(submission, workflow.name, workKey).pipe(
+            return yield* save(submission, workflow, workKey).pipe(
               sql.withTransaction,
               Effect.orDie,
             );
@@ -152,6 +166,27 @@ export class Runs extends Context.Service<
               Effect.provideService(SqlClient.SqlClient, sql),
             );
           }),
+
+          setCostLimit: Effect.fn("Runs.setCostLimit")(
+            function* (id, costLimit) {
+              const run = yield* getActive(id);
+
+              yield* sql`UPDATE runs SET cost_limit = ${costLimit} WHERE id = ${id}`.pipe(
+                Effect.orDie,
+              );
+
+              const checks =
+                yield* sql`SELECT name FROM cost_limit_checks WHERE run_id = ${id}`.pipe(
+                  Effect.flatMap((rows) => decodeChecks(rows)),
+                  Effect.orDie,
+                );
+              yield* Effect.forEach(
+                checks,
+                ({ name }) => sendLimitChanged(run, name),
+                { discard: true },
+              ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+            },
+          ),
 
           cancel: Effect.fn("Runs.cancel")(function* (id) {
             const run = yield* getActive(id);

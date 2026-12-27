@@ -27,6 +27,12 @@ export const RunStatus = Schema.Literals([
   "cancelled",
 ]);
 
+/** In dollars. */
+export const CostLimit = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(
+  Schema.brand("CostLimit"),
+);
+export type CostLimit = typeof CostLimit.Type;
+
 export const Run = Schema.Struct({
   id: RunId,
   workflow: Schema.String,
@@ -39,6 +45,15 @@ export const Run = Schema.Struct({
 
   /** The reason, if the run failed or was cancelled. */
   failure: Schema.NullOr(Schema.String),
+
+  /** The known cost of the model requests in dollars. */
+  cost: Schema.Finite,
+
+  /** False while a request runs, and after one that ended without a known cost. */
+  isCostComplete: Schema.Boolean,
+
+  /** A suspended run with at least this cost waits for a higher limit. */
+  costLimit: CostLimit,
   createdAt: Schema.DateTimeUtcFromString,
 });
 export type Run = typeof Run.Type;
@@ -130,6 +145,11 @@ export class Api extends HttpApi.make("segno").add(
         params: { id: RunId },
         payload: Schema.Struct({ approval: Schema.NonEmptyString }),
         error: [RunNotFound, RunEnded, ApprovalNotFound],
+      }),
+      HttpApiEndpoint.post("setCostLimit", "/:id/cost-limit", {
+        params: { id: RunId },
+        payload: Schema.Struct({ costLimit: CostLimit }),
+        error: [RunNotFound, RunEnded],
       }),
       HttpApiEndpoint.post("cancel", "/:id/cancel", {
         params: { id: RunId },

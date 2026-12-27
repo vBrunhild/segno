@@ -2,6 +2,7 @@
 import { Effect } from "effect";
 import { ClusterSchema } from "effect/cluster";
 import { DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
+import { limitChangedSignal } from "../agent/run-budget.ts";
 import type { Run } from "../api.ts";
 import { clientEngineLayer, shardGroupOfRun } from "../engine.ts";
 import { approvalSignal } from "../workflow.ts";
@@ -32,19 +33,23 @@ const withStub = <A, E>(
     Effect.provide(clientEngineLayer(run.id), { local: true }),
   );
 
-export const sendApproval = Effect.fn("sendApproval")(
-  (run: Run, name: string) =>
-    withStub(run, (workflow) => {
-      const signal = approvalSignal(name);
-
-      return DurableDeferred.succeed(signal, {
-        token: DurableDeferred.tokenFromExecutionId(signal, {
-          workflow,
-          executionId: run.id,
-        }),
-        value: undefined,
-      });
+const sendSignal = (run: Run, signal: ReturnType<typeof approvalSignal>) =>
+  withStub(run, (workflow) =>
+    DurableDeferred.succeed(signal, {
+      token: DurableDeferred.tokenFromExecutionId(signal, {
+        workflow,
+        executionId: run.id,
+      }),
+      value: undefined,
     }),
+  );
+
+export const sendApproval = Effect.fn("sendApproval")(
+  (run: Run, name: string) => sendSignal(run, approvalSignal(name)),
+);
+
+export const sendLimitChanged = Effect.fn("sendLimitChanged")(
+  (run: Run, check: string) => sendSignal(run, limitChangedSignal(check)),
 );
 
 export const sendCancel = Effect.fn("sendCancel")((run: Run) =>

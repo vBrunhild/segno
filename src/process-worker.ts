@@ -5,6 +5,7 @@ import { Config, Effect, Layer, Schedule, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { Models } from "./agent/models.ts";
 import { radiusModelsLayer } from "./agent/radius-models.ts";
+import { RunBudget } from "./agent/run-budget.ts";
 import { RunId } from "./api.ts";
 import {
   messageStorageLayer,
@@ -139,6 +140,7 @@ export function runProcessWorker(
         workflow.layer.pipe(
           Layer.provideMerge(processWorkerEngineLayer(runId, storage)),
           Layer.provide(RunVms.layer(runId, vms)),
+          Layer.provide(RunBudget.layer(runId)),
           Layer.provide(models),
           Layer.provide(Layer.succeed(ProcessWorker, worker)),
           Layer.provide(BunServices.layer),

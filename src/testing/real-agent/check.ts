@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModelSettings } from "../../agent/settings.ts";
-import { RequestId } from "../../api.ts";
+import { CostLimit, RequestId } from "../../api.ts";
 import { makeRegistry, registerWorkflow } from "../../registry.ts";
 import { processWorkersLayer } from "../../server/process-workers.ts";
 import { apiLayer } from "../../server/server.ts";
@@ -83,7 +83,13 @@ const program = Effect.gen(function* () {
     vms: { socket: SOCKET, images: { test: ImageId.make(image) } },
     models,
   }).pipe(
-    Layer.provideMerge(apiLayer(registry, Redacted.make(TOKEN))),
+    Layer.provideMerge(
+      apiLayer({
+        registry,
+        token: Redacted.make(TOKEN),
+        defaultCostLimit: CostLimit.make(1),
+      }),
+    ),
     Layer.provideMerge(BunServices.layer),
     Layer.provideMerge(PgClient.layer({ url: databaseUrl })),
     Layer.provideMerge(BunHttpServer.layerTest),

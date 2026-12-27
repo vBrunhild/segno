@@ -16,10 +16,12 @@ import { TestClock } from "effect/testing";
 import { DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
 import { eventStream, startFakeRadius, usage } from "../testing/radius.ts";
+import { unlimitedBudgetLayer } from "../testing/run-budget.ts";
 import * as Agent from "./agent.ts";
 import { type FakeRequest, fakeReply, makeFakeModels } from "./fake-models.ts";
 import type { Models } from "./models.ts";
 import { radiusModelsLayer } from "./radius-models.ts";
+import type { RunBudget } from "./run-budget.ts";
 
 class Refused extends Schema.TaggedError<
   Refused,
@@ -79,6 +81,7 @@ type Body = Effect.Effect<
   Schema.Json,
   never,
   | Models
+  | RunBudget
   | ProcessWorker
   | Tool.HandlersFor<Toolkit.Tools<typeof toolkit>>
   | WorkflowEngine.WorkflowEngine
@@ -92,6 +95,7 @@ const environment = (
 ) => {
   const services = Layer.mergeAll(
     models,
+    unlimitedBudgetLayer,
     Layer.succeed(ProcessWorker, {
       id: ProcessWorkerId.make("worker-1"),
       stop: Effect.die("The worker stopped"),
