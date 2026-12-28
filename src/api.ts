@@ -27,6 +27,27 @@ export const WorkflowName = Schema.String.check(
 ).pipe(Schema.brand("WorkflowName"));
 export type WorkflowName = typeof WorkflowName.Type;
 
+/** The SHA-256 hash of the code of a bundle. */
+export const WorkflowVersion = Schema.String.check(
+  Schema.isPattern(/^[0-9a-f]{64}$/),
+).pipe(Schema.brand("WorkflowVersion"));
+export type WorkflowVersion = typeof WorkflowVersion.Type;
+
+/** A workflow and the version that a new run uses. */
+export const LiveWorkflow = Schema.Struct({
+  name: WorkflowName,
+  version: WorkflowVersion,
+});
+export type LiveWorkflow = typeof LiveWorkflow.Type;
+
+export const Deployment = Schema.Struct({
+  ...LiveWorkflow.fields,
+
+  /** False if this version was already live. */
+  changed: Schema.Boolean,
+});
+export type Deployment = typeof Deployment.Type;
+
 export const RunStatus = Schema.Literals([
   "queued",
   "running",
@@ -246,6 +267,19 @@ export class Authorization extends HttpApiMiddleware.Service<Authorization>()(
 ) {}
 
 export class Api extends HttpApi.make("segno").add(
+  HttpApiGroup.make("workflows")
+    .add(
+      HttpApiEndpoint.post("deploy", "/deploy", {
+        payload: Schema.Struct({ code: Schema.NonEmptyString }),
+        success: Deployment,
+        error: BundleFailed,
+      }),
+      HttpApiEndpoint.get("list", "/", {
+        success: Schema.Array(LiveWorkflow),
+      }),
+    )
+    .middleware(Authorization)
+    .prefix("/workflows"),
   HttpApiGroup.make("runs")
     .add(
       HttpApiEndpoint.post("submit", "/", {

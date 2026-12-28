@@ -1,4 +1,4 @@
-import { BunHttpServer } from "@effect/platform-bun";
+import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import {
@@ -77,6 +77,7 @@ async function withBoard<A, E>(
     token: Redacted.make(TOKEN),
     defaultCostLimit: CostLimit.make(5),
   }).pipe(
+    Layer.provide(BunServices.layer),
     Layer.provideMerge(PgClient.layer({ url: Redacted.make(url) })),
     Layer.provideMerge(BunHttpServer.layerTest),
     Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, "None")),

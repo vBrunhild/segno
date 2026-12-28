@@ -139,6 +139,26 @@ const replaceKindWithSource = Effect.gen(function* () {
   yield* sql`ALTER TABLE tasks ALTER COLUMN source DROP DEFAULT`;
 });
 
+const addBundles = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`
+    CREATE TABLE bundles (
+      version text PRIMARY KEY,
+      code bytea NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+
+  yield* sql`
+    CREATE TABLE workflows (
+      name text PRIMARY KEY,
+      version text NOT NULL REFERENCES bundles (version),
+      deployed_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
@@ -150,6 +170,7 @@ export const TablesLayer = Layer.effectDiscard(
       "0006_add_run_events": addRunEvents,
       "0007_add_given_approvals": addGivenApprovals,
       "0008_replace_kind_with_source": replaceKindWithSource,
+      "0009_add_bundles": addBundles,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

@@ -7,6 +7,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { Api, Authorization, type CostLimit, Unauthorized } from "../api.ts";
 import type { Registry } from "../registry.ts";
 import { boardLayer } from "./board.ts";
+import { Bundles } from "./bundles.ts";
 import { Runs } from "./runs.ts";
 import { Settings } from "./settings.ts";
 import { TablesLayer } from "./tables.ts";
@@ -48,6 +49,19 @@ const RunsHandlers = HttpApiBuilder.group(
   }),
 );
 
+const WorkflowsHandlers = HttpApiBuilder.group(
+  Api,
+  "workflows",
+  Effect.fn(function* (handlers) {
+    const bundles = yield* Bundles;
+
+    return handlers.handleAll({
+      deploy: ({ payload }) => bundles.deploy(payload.code),
+      list: () => bundles.list,
+    });
+  }),
+);
+
 /** The API without an HTTP server and a database, so tests can choose both. */
 export const apiLayer = (options: {
   readonly registry: Registry;
@@ -57,11 +71,13 @@ export const apiLayer = (options: {
   HttpRouter.serve(
     HttpApiBuilder.layer(Api).pipe(
       Layer.provide(RunsHandlers),
+      Layer.provide(WorkflowsHandlers),
       Layer.provide(authorizationLayer(options.token)),
       Layer.merge(boardLayer),
     ),
   ).pipe(
     Layer.provide(Runs.layer(options.registry, options.defaultCostLimit)),
+    Layer.provide(Bundles.layer),
     Layer.provide(TablesLayer),
   );
 
