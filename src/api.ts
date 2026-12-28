@@ -18,6 +18,15 @@ export const RequestId = Schema.String.check(Schema.isUUID()).pipe(
 );
 export type RequestId = typeof RequestId.Type;
 
+// The pattern keeps a name inside its directory. Effect saves `Workflow/<name>` in 150 characters.
+const NAME_PART = "[A-Za-z0-9_][A-Za-z0-9_.-]{0,59}";
+
+/** The full name `<repository>/<Name>`. */
+export const WorkflowName = Schema.String.check(
+  Schema.isPattern(new RegExp(`^${NAME_PART}/${NAME_PART}$`)),
+).pipe(Schema.brand("WorkflowName"));
+export type WorkflowName = typeof WorkflowName.Type;
+
 export const RunStatus = Schema.Literals([
   "queued",
   "running",
@@ -200,6 +209,12 @@ export class InvalidInput extends Schema.TaggedError<
   { workflow: Schema.String, reason: Schema.String },
   { httpApiStatus: 422 },
 ) {}
+
+/** The code of the workflow does not work, for example because it throws when it loads. */
+export class BundleFailed extends Schema.TaggedError<
+  BundleFailed,
+  { readonly brand: unique symbol }
+>()("BundleFailed", { reason: Schema.String }, { httpApiStatus: 422 }) {}
 
 export class RunNotFound extends Schema.TaggedError<
   RunNotFound,

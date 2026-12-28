@@ -147,6 +147,7 @@ export type WorkflowServices =
   | Scope.Scope;
 
 export type DefinedWorkflow = {
+  readonly _tag: "DefinedWorkflow";
   readonly name: string;
   readonly description: string;
 
@@ -194,6 +195,7 @@ export function defineWorkflow<
   const decodeInput = Schema.decodeUnknownEffect(Schema.toCodecJson(input));
 
   return {
+    _tag: "DefinedWorkflow",
     name,
     description,
     costLimit:

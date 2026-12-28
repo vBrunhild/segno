@@ -118,6 +118,7 @@ Each workflow in the registry has a name, a version, a description and an input 
 
 ### Rules for workflow authors
 
+- Only define things at the top level of a file. This code runs at each build, deploy and submission, and at each start of a worker.
 - Do all I/O in a `step`. This includes reads of the clock and random values. Do not use `Activity.make` of Effect: an approval can run it twice, and it records no events.
 - Never put text from an agent in the name of an approval. The person who approves sees this name in the confirmation. Segno accepts at most 60 letters, digits, spaces, dots, dashes and underscores.
 - Give each step, approval and request to an agent a name that is unique in the run and is the same on each replay. In a loop, add the number of the round. A second use of a name fails the run, because it would get the saved result of the first use.
@@ -142,7 +143,22 @@ Each new run for the same work gets the next attempt number. The attempt number 
 
 ### Workflow versions
 
-Segno builds each workflow into a bundle with `Bun.build` and removes comments and whitespace. The version is the SHA-256 hash of the bundle. A change of format, comments or types does not change the version. A change of logic does, also in imported code.
+Workflows live in their own repositories, outside Segno:
+
+```text
+~/.local/share/segno/repositories/     $XDG_DATA_HOME/segno/repositories, if the variable is set
+  my-workflows/                        a clone, or a symlink to one
+    workflows/
+      MigratePage/
+        main.ts                        the default export is the result of defineWorkflow
+        prompt.md
+    shared/                            optional code for several workflows
+    package.json                       optional packages
+```
+
+The full name of a workflow is `my-workflows/MigratePage`. The first part is the name of the clone or symlink. The second part is the name of the directory, and `defineWorkflow` must have the same name. Segno always saves and shows the full name. A command also accepts `MigratePage` while only one repository has it.
+
+Segno builds each workflow into one file, the bundle, with `Bun.build` and removes comments and whitespace. Imports of `segno` and Effect go to the packages of Segno, so a program never has two copies of Effect. The version is the SHA-256 hash of the bundle. A change of format, comments or types does not change the version. A change of logic does, also in imported code. The same source usually gives the same hash, but Bun does not guarantee it. Another hash only means one more saved bundle.
 
 The bundle contains the workflow, the service implementations, the agent prompts and tools, Effect and all other packages. Segno saves it in the database under its hash. A new run uses the current version. An unfinished run continues on its saved version.
 

@@ -12,21 +12,13 @@ import { ChildProcess } from "effect/process";
 import { SqlClient } from "effect/sql";
 import { modelEnvironment, type ModelSettings } from "../agent/settings.ts";
 import { RunId } from "../api.ts";
+import { NAMESPACE } from "../bundle-process.ts";
 import { selectRunsWithWork, selectSavedSteps } from "../engine.ts";
 import { EXIT_LOCKED } from "../process-worker.ts";
 import { insertEvent } from "../run-events.ts";
 import { vmEnvironment, type VmSettings } from "../vm/settings.ts";
 
 const MAX_CRASHES = 5;
-
-/** The namespace ends with the worker, and the kernel then stops all commands in it. */
-const NAMESPACE = [
-  "--user",
-  "--map-current-user",
-  "--pid",
-  "--fork",
-  "--kill-child",
-];
 
 const decodeIds = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ id: RunId })),
