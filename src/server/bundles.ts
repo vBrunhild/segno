@@ -33,6 +33,9 @@ export class Bundles extends Context.Service<
     /** Runs that already exist keep their version. */
     deploy(code: string): Effect.Effect<Deployment, BundleFailed>;
 
+    /** Does not make the code live. */
+    save(code: string): Effect.Effect<WorkflowVersion>;
+
     /** The version that a new run uses. */
     live(workflow: WorkflowName): Effect.Effect<SavedBundle, UnknownWorkflow>;
 
@@ -49,16 +52,23 @@ export class Bundles extends Context.Service<
       const sql = yield* SqlClient.SqlClient;
       const services = yield* Effect.context<BunServices.BunServices>();
 
-      const makeLive = Effect.fn("Bundles.makeLive")(function* (
-        name: LiveWorkflow["name"],
-        code: Uint8Array,
-      ) {
-        const version = versionOf(code);
+      const save = Effect.fn("Bundles.save")(function* (code: string) {
+        const bytes = new TextEncoder().encode(code);
+        const version = versionOf(bytes);
 
         yield* sql`
-          INSERT INTO bundles (version, code) VALUES (${version}, ${code})
+          INSERT INTO bundles (version, code) VALUES (${version}, ${bytes})
           ON CONFLICT DO NOTHING
         `;
+
+        return version;
+      });
+
+      const makeLive = Effect.fn("Bundles.makeLive")(function* (
+        name: LiveWorkflow["name"],
+        code: string,
+      ) {
+        const version = yield* save(code);
         const changes = yield* sql`
           INSERT INTO workflows (name, version) VALUES (${name}, ${version})
           ON CONFLICT (name) DO UPDATE
@@ -71,14 +81,14 @@ export class Bundles extends Context.Service<
       }, sql.withTransaction);
 
       return {
+        save: (code) => Effect.orDie(save(code)),
+
         deploy: Effect.fn("Bundles.deploy")(function* (code) {
           const { name } = yield* describeBundle(code).pipe(
             Effect.provide(services),
           );
 
-          return yield* makeLive(name, new TextEncoder().encode(code)).pipe(
-            Effect.orDie,
-          );
+          return yield* makeLive(name, code).pipe(Effect.orDie);
         }),
 
         live: Effect.fn("Bundles.live")(function* (workflow) {

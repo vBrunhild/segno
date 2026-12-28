@@ -16,6 +16,7 @@ import {
   formatJson,
   formatTime,
   formatWaits,
+  formatWorkflow,
 } from "./format.ts";
 import type { Page, PageContext } from "./main.ts";
 import {
@@ -141,7 +142,7 @@ function makeView(context: PageContext, first: ShownRun) {
   const outcome = element("div");
 
   context.main.replaceChildren(
-    element("h1", first.workflow),
+    element("h1", formatWorkflow(first)),
     facts.element,
     actions.element,
     outcome,

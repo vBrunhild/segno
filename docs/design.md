@@ -141,6 +141,8 @@ The workflow name and the idempotency key identify the work. If a run for the sa
 
 Each new run for the same work gets the next attempt number. The attempt number is part of the execution ID.
 
+A trial runs code that is not deployed. It always starts a new run, also for the same input. Submissions never find a trial, so it cannot replace a live run. The live board marks it with "trial, not live".
+
 ### Workflow versions
 
 Workflows live in their own repositories, outside Segno:
@@ -594,7 +596,8 @@ Segno does not use Redis, because Postgres covers the queue and the notification
 - The user who runs the CLI is trusted and can start any workflow.
 - Each request to the API needs a token. The server does not start without one. The files of the live board are public and contain no data.
 - The server listens on `127.0.0.1` by default. In a container, the settings must change the address. Segno does not encrypt connections, so a remote CLI needs a tunnel or a proxy with TLS.
-- A live workflow is trusted code, because the user approved it. A draft is not trusted and runs only in a sandbox.
+- A live workflow is trusted code, because the user approved it. A draft of an agent is not trusted and runs only in a sandbox. Drafts wait until this sandbox exists.
+- A build, a deploy and a trial run code with all permissions of the user. A run, live or trial, also has the address of the database. Nothing here protects against hostile code, so use them only for code that you trust.
 - Agent answers are not trusted. Segno validates each answer against its schema. If an agent reads text from other people, such as an email, code decides who gets the result.
 - Repository content can contain instructions that attack an agent. Each agent gets only the tools that its role needs.
 - Text from a file or a website never gets the role of the user through a fold. The summary stays in a call of the agent, and a suggestion contains only numbers of turns, their sizes and fixed rules.

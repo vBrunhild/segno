@@ -66,6 +66,9 @@ export type CostLimit = typeof CostLimit.Type;
 export const RunSummary = Schema.Struct({
   id: RunId,
   workflow: Schema.String,
+
+  /** True if the run uses code that was not deployed for it. */
+  isTrial: Schema.Boolean,
   attempt: Schema.Int,
   status: RunStatus,
 
@@ -212,6 +215,15 @@ export const Submission = Schema.Struct({
 });
 export type Submission = typeof Submission.Type;
 
+/** A run of code that is not live. It always starts a new run. */
+export const Trial = Schema.Struct({
+  requestId: Submission.fields.requestId,
+  code: Schema.NonEmptyString,
+  input: Submission.fields.input,
+  source: Submission.fields.source,
+});
+export type Trial = typeof Trial.Type;
+
 export class Unauthorized extends Schema.TaggedError<
   Unauthorized,
   { readonly brand: unique symbol }
@@ -286,6 +298,11 @@ export class Api extends HttpApi.make("segno").add(
         payload: Submission,
         success: Schema.Struct({ run: Run, created: Schema.Boolean }),
         error: [UnknownWorkflow, InvalidInput, BundleFailed],
+      }),
+      HttpApiEndpoint.post("try", "/try", {
+        payload: Trial,
+        success: Schema.Struct({ run: Run, created: Schema.Boolean }),
+        error: [InvalidInput, BundleFailed],
       }),
       HttpApiEndpoint.get("list", "/", { success: Schema.Array(RunSummary) }),
       HttpApiEndpoint.get("get", "/:id", {

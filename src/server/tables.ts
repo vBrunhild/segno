@@ -165,6 +165,12 @@ const addVersionToRuns = Effect.gen(function* () {
   yield* sql`ALTER TABLE runs ADD COLUMN version text REFERENCES bundles (version)`;
 });
 
+const allowRunsWithoutWorkKey = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`ALTER TABLE runs ALTER COLUMN work_key DROP NOT NULL`;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
@@ -178,6 +184,7 @@ export const TablesLayer = Layer.effectDiscard(
       "0008_replace_kind_with_source": replaceKindWithSource,
       "0009_add_bundles": addBundles,
       "0010_add_version_to_runs": addVersionToRuns,
+      "0011_allow_runs_without_work_key": allowRunsWithoutWorkKey,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

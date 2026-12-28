@@ -6,6 +6,7 @@ import {
   formatDuration,
   formatTime,
   formatWaits,
+  formatWorkflow,
 } from "./format.ts";
 import type { Page } from "./main.ts";
 
@@ -34,7 +35,7 @@ function makeRow(run: ListedRun): Row<ListedRun> {
   return {
     element: element(
       "tr",
-      element("td", link(`#/runs/${run.id}`, run.workflow)),
+      element("td", link(`#/runs/${run.id}`, formatWorkflow(run))),
       status,
       waits,
       element("td", formatTime(run.createdAt)),

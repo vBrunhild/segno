@@ -1,5 +1,8 @@
 import type { RunSummary } from "../api.ts";
 
+export const formatWorkflow = (run: typeof RunSummary.Encoded) =>
+  run.isTrial ? `${run.workflow} (trial, not live)` : run.workflow;
+
 const dollars = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",

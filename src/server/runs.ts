@@ -17,7 +17,9 @@ import {
   RunSummary,
   SavedRunEvent,
   type Submission,
+  type Trial,
   type UnknownWorkflow,
+  type WorkflowName,
   type WorkflowVersion,
 } from "../api.ts";
 import { workOf } from "../bundle-process.ts";
@@ -73,6 +75,14 @@ export class Runs extends Context.Service<
       UnknownWorkflow | InvalidInput | BundleFailed
     >;
 
+    /** `created` is false if the server already received this request. */
+    try(
+      trial: Trial,
+    ): Effect.Effect<
+      { readonly run: Run; readonly created: boolean },
+      InvalidInput | BundleFailed
+    >;
+
     /** Runs in progress first, then ended runs. Newest first in both groups. */
     readonly list: Effect.Effect<ReadonlyArray<RunSummary>>;
 
@@ -115,7 +125,7 @@ export class Runs extends Context.Service<
         const services = yield* Effect.context<BunServices.BunServices>();
 
         const summaryColumns = sql`${sql.literal(
-          `runs.id, runs.workflow, runs.attempt, runs.status, runs.created_at AS "createdAt", runs.ended_at AS "endedAt",
+          `runs.id, runs.workflow, runs.work_key IS NULL AS "isTrial", runs.attempt, runs.status, runs.created_at AS "createdAt", runs.ended_at AS "endedAt",
           runs.cost_limit AS "costLimit",
           (SELECT coalesce(json_agg(name ORDER BY requested_at, name), '[]') FROM approvals
             WHERE run_id = runs.id AND given_at IS NULL AND runs.ended_at IS NULL) AS "pendingApprovals",
@@ -134,32 +144,40 @@ export class Runs extends Context.Service<
           `.pipe(decodeRuns);
 
         const save = Effect.fn("Runs.save")(function* (
-          submission: Submission,
-          version: WorkflowVersion,
-          { workKey, costLimit }: Effect.Success<ReturnType<typeof workOf>>,
+          task: Omit<Submission, "workflow">,
+          work: {
+            readonly name: WorkflowName;
+            readonly version: WorkflowVersion;
+            /** Null for a trial. */
+            readonly workKey: string | null;
+            readonly costLimit: CostLimit | null;
+          },
         ) {
-          const { workflow } = submission;
+          const { name, version, workKey, costLimit } = work;
+          const lock =
+            workKey === null ? ["trial", task.requestId] : [name, workKey];
 
-          // Submissions for the same work wait for each other, so only one of them starts a run.
-          yield* sql`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([workflow, workKey])}, 0))`;
+          // Tasks for the same work wait for each other, so only one of them starts a run.
+          yield* sql`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(lock)}, 0))`;
 
-          const [received] = yield* findReceived(submission.requestId);
+          const [received] = yield* findReceived(task.requestId);
           if (received) return { run: received, created: false };
 
+          // In SQL, null is not equal to null, so a trial finds no other run.
           const [latest] = yield* sql`
             SELECT ${columns} FROM runs
-            WHERE workflow = ${workflow} AND work_key = ${workKey}
+            WHERE workflow = ${name} AND work_key = ${workKey}
             ORDER BY attempt DESC LIMIT 1
           `.pipe(decodeRuns);
 
-          const input = JSON.stringify(submission.input);
-          const reuse = latest && !startsNewRun(latest, submission.again);
+          const input = JSON.stringify(task.input);
+          const reuse = latest && !startsNewRun(latest, task.again);
 
           const [run] = reuse
             ? [latest]
             : yield* sql`
                 INSERT INTO runs (workflow, version, work_key, attempt, status, input, cost_limit)
-                VALUES (${workflow}, ${version}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json, ${costLimit ?? defaultCostLimit})
+                VALUES (${name}, ${version}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json, ${costLimit ?? defaultCostLimit})
                 RETURNING ${columns}
               `.pipe(decodeRuns);
 
@@ -167,7 +185,7 @@ export class Runs extends Context.Service<
 
           yield* sql`
             INSERT INTO tasks (request_id, source, input, run_id)
-            VALUES (${submission.requestId}, ${submission.source}, ${input}::text::json, ${run.id})
+            VALUES (${task.requestId}, ${task.source}, ${input}::text::json, ${run.id})
           `;
 
           return { run, created: !reuse };
@@ -218,10 +236,27 @@ export class Runs extends Context.Service<
               Effect.provide(services),
             );
 
-            return yield* save(submission, version, work).pipe(
+            return yield* save(submission, { ...work, version }).pipe(
               sql.withTransaction,
               Effect.orDie,
             );
+          }),
+
+          try: Effect.fn("Runs.try")(function* (trial) {
+            const [received] = yield* findReceived(trial.requestId).pipe(
+              Effect.orDie,
+            );
+            if (received) return { run: received, created: false };
+
+            const work = yield* workOf(trial.code, trial.input).pipe(
+              Effect.provide(services),
+            );
+            const version = yield* bundles.save(trial.code);
+
+            return yield* save(
+              { ...trial, again: true },
+              { ...work, version, workKey: null },
+            ).pipe(sql.withTransaction, Effect.orDie);
           }),
 
           list: sql`

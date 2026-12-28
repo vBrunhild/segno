@@ -1,7 +1,7 @@
 /** The buttons that change a run. Each one asks for a confirmation that shows only facts from Segno. */
 import type { Run } from "../api.ts";
 import { element, keyedList, makeFacts, setText } from "./dom.ts";
-import { formatCost, formatDollars } from "./format.ts";
+import { formatCost, formatDollars, formatWorkflow } from "./format.ts";
 import type { PageContext } from "./main.ts";
 import type { Answer } from "./requests.ts";
 
@@ -101,7 +101,7 @@ function openConfirmation(
   const limit = action.key === LIMIT ? makeLimitInput() : undefined;
 
   const update = (current: ShownRun) => {
-    facts.set("Workflow", current.workflow);
+    facts.set("Workflow", formatWorkflow(current));
     facts.set("Run", current.id);
     facts.set("Status", current.status);
     facts.set("Cost", formatCost(current));

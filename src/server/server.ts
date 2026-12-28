@@ -34,6 +34,7 @@ const RunsHandlers = HttpApiBuilder.group(
 
     return handlers.handleAll({
       submit: ({ payload }) => runs.submit(payload),
+      try: ({ payload }) => runs.try(payload),
       list: () => runs.list,
       get: ({ params }) => runs.get(params.id),
       events: ({ params, query }) => runs.events(params.id, query.after ?? 0),

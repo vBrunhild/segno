@@ -690,3 +690,43 @@ test("the server serves the board from one bundled file", async () => {
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("the board marks a trial", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      const { run } = yield* client.runs.try({
+        payload: {
+          requestId: RequestId.make(crypto.randomUUID()),
+          code: testBundle("First"),
+          input: { id: "1" },
+          source: "test",
+        },
+      });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO approvals (run_id, name) VALUES (${run.id}, 'merge')`;
+      yield* submit("Second");
+
+      const view = yield* openBoard(url);
+      yield* waitForText(view, "tests/Second");
+      const names = yield* evaluate<ReadonlyArray<string>>(
+        view,
+        "[...document.querySelectorAll('td a')].map((name) => name.textContent)",
+      );
+      expect(names).toEqual(["tests/Second", "tests/First (trial, not live)"]);
+
+      yield* Effect.promise(() => view.click("tr:last-child td a"));
+      yield* waitForText(view, "Approve merge");
+      expect(
+        yield* evaluate<string>(
+          view,
+          "document.querySelector('h1').textContent",
+        ),
+      ).toBe("tests/First (trial, not live)");
+
+      yield* clickButton(view, "Approve merge", ".actions");
+      expect(yield* dialogFacts(view)).toContain(
+        "Workflow: tests/First (trial, not live)",
+      );
+    }),
+  ));

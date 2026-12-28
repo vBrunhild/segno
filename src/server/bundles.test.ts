@@ -24,7 +24,7 @@ import {
   WorkflowName,
 } from "../api.ts";
 import { buildWorkflow } from "../build-workflow.ts";
-import { testBundle } from "../testing/bundles.ts";
+import { bundleOf, testBundle } from "../testing/bundles.ts";
 import { connect } from "../testing/client.ts";
 import { startPostgres } from "../testing/postgres.ts";
 import { processWorkersLayer } from "./process-workers.ts";
@@ -269,3 +269,127 @@ test(
     ),
   60_000,
 );
+
+const GREET = WorkflowName.make("tests/Greet");
+const GREET_CODE = bundleOf(`{
+  name: "Greet",
+  description: "Greets a person",
+  input: Schema.Struct({ person: Schema.String }),
+  output: Schema.String,
+  sameWork: ({ person }) => person,
+  run: ({ person }) => Effect.succeed("Hello " + person),
+}`);
+const ADA = { person: "Ada" };
+
+const newRequest = () => RequestId.make(crypto.randomUUID());
+
+const tryGreet = Effect.fn("tryGreet")(function* (requestId = newRequest()) {
+  const client = yield* connect(TOKEN);
+
+  return yield* client.runs.try({
+    payload: {
+      requestId,
+      code: GREET_CODE,
+      input: ADA,
+      source: "test",
+    },
+  });
+});
+
+const submitGreet = Effect.gen(function* () {
+  const client = yield* connect(TOKEN);
+
+  return yield* client.runs.submit({
+    payload: {
+      requestId: newRequest(),
+      workflow: GREET,
+      source: "test",
+      input: ADA,
+      again: false,
+    },
+  });
+});
+
+test(
+  "a trial and a live run with the same input are separate",
+  () =>
+    withServer(
+      Effect.gen(function* () {
+        const client = yield* connect(TOKEN);
+
+        const trial = yield* tryGreet();
+        expect(trial.run).toMatchObject({
+          isTrial: true,
+          attempt: 1,
+        });
+        yield* waitFor(trial.run.id, "succeeded");
+        expect(
+          yield* client.runs.get({ params: { id: trial.run.id } }),
+        ).toMatchObject({ result: "Hello Ada" });
+        expect(yield* client.workflows.list()).toEqual([]);
+        expect((yield* Effect.flip(submitGreet))._tag).toBe("UnknownWorkflow");
+
+        yield* client.workflows.deploy({
+          payload: { code: GREET_CODE },
+        });
+        const live = yield* submitGreet;
+        expect(live).toMatchObject({
+          created: true,
+          run: { isTrial: false, attempt: 1 },
+        });
+        yield* waitFor(live.run.id, "succeeded");
+
+        const second = yield* tryGreet();
+        expect(second).toMatchObject({ created: true, run: { attempt: 1 } });
+        expect(yield* submitGreet).toMatchObject({
+          created: false,
+          run: { id: live.run.id },
+        });
+        expect(yield* client.runs.list()).toHaveLength(3);
+      }),
+    ),
+  30_000,
+);
+
+test("a repeated request for a trial starts one run", () =>
+  withServer(
+    Effect.gen(function* () {
+      const requestId = newRequest();
+      const answers = yield* Effect.all(
+        [tryGreet(requestId), tryGreet(requestId)],
+        { concurrency: "unbounded" },
+      );
+      const later = yield* tryGreet(requestId);
+
+      const ids = [...answers, later].map(({ run }) => run.id);
+      expect(new Set(ids).size).toBe(1);
+      expect(answers.filter(({ created }) => created)).toHaveLength(1);
+      expect(later.created).toBe(false);
+    }),
+  ));
+
+test("a trial that cannot start saves no run", () =>
+  withServer(
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      const reject = (code: string) =>
+        client.runs
+          .try({
+            payload: {
+              requestId: newRequest(),
+              code,
+              input: { person: 1 },
+              source: "test",
+            },
+          })
+          .pipe(Effect.flip);
+
+      expect(yield* reject(GREET_CODE)).toMatchObject({
+        _tag: "InvalidInput",
+        workflow: GREET,
+        reason: expect.stringContaining("person"),
+      });
+      expect((yield* reject("process.exit(1)"))._tag).toBe("BundleFailed");
+      expect(yield* client.runs.list()).toEqual([]);
+    }),
+  ));
