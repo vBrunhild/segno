@@ -1,4 +1,11 @@
-import { ConfigProvider, Effect, Option, Redacted, Schema } from "effect";
+import {
+  Config,
+  ConfigProvider,
+  Effect,
+  Option,
+  Redacted,
+  Schema,
+} from "effect";
 import { readSecret, SecretName } from "./keyring.ts";
 
 const isSecretName = Schema.is(SecretName);
@@ -22,6 +29,13 @@ const keyring = ConfigProvider.make(
     });
   }),
 );
+
+export const ClientSettings = Config.all({
+  token: Config.Redacted("SEGNO_TOKEN"),
+  url: Config.URL("SEGNO_URL").pipe(
+    Config.withDefault(new URL("http://127.0.0.1:4747")),
+  ),
+});
 
 /** The environment has priority over the keyring. */
 export const settingsLayer = ConfigProvider.layer(

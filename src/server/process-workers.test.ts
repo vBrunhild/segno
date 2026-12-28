@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { ModelSettings } from "../agent/settings.ts";
 import { CostLimit, RequestId, type Run, RunId } from "../api.ts";
 import { testBundle } from "../testing/bundles.ts";
-import { connect } from "../testing/client.ts";
+import { connect } from "../client.ts";
 import { startGuestProgram } from "../testing/guest.ts";
 import { startPostgres } from "../testing/postgres.ts";
 import { startFakeVmd } from "../testing/vmd.ts";

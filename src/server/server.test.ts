@@ -19,7 +19,7 @@ import {
   WorkflowName,
 } from "../api.ts";
 import { bundleOf, testBundle } from "../testing/bundles.ts";
-import { connect } from "../testing/client.ts";
+import { connect } from "../client.ts";
 import { startPostgres } from "../testing/postgres.ts";
 import { apiLayer, serverLayer } from "./server.ts";
 

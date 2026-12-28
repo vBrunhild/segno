@@ -23,7 +23,7 @@ import {
   waitForText,
 } from "../testing/browser.ts";
 import { testBundle } from "../testing/bundles.ts";
-import { connect } from "../testing/client.ts";
+import { connect } from "../client.ts";
 import { startPostgres } from "../testing/postgres.ts";
 import { apiLayer } from "./server.ts";
 

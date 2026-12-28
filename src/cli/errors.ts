@@ -1,8 +1,13 @@
-import type { Config, PlatformError } from "effect";
+import type { Config, PlatformError, Schema } from "effect";
 import { CliError } from "effect/cli";
-import type { HttpServerError } from "effect/http";
+import type { HttpClientError, HttpServerError } from "effect/http";
 import type { Migrator, SqlError } from "effect/sql";
-import type { BundleFailed } from "../api.ts";
+import type {
+  BundleFailed,
+  RunEnded,
+  RunNotFound,
+  Unauthorized,
+} from "../api.ts";
 import type { BuildFailed } from "../build-workflow.ts";
 import type { TypesWrong } from "./check-workflow.ts";
 import type { KeyringFailed } from "./keyring.ts";
@@ -16,7 +21,23 @@ type ExpectedError =
   | PlatformError.PlatformError
   | SqlError.SqlError
   | Migrator.MigrationError
-  | HttpServerError.ServeError;
+  | HttpServerError.ServeError
+  | HttpClientError.HttpClientError
+  | Schema.SchemaError
+  | Unauthorized
+  | RunNotFound
+  | RunEnded;
+
+function unansweredMessage({
+  request,
+  response,
+}: HttpClientError.HttpClientError) {
+  const { origin } = new URL(request.url);
+
+  return response === undefined
+    ? `No answer from the server at ${origin}. Is "segno serve" running?`
+    : `The server at ${origin} gave an unexpected answer with status ${response.status}. It may still start, or it has another version of Segno.`;
+}
 
 function messageOf(error: ExpectedError): string {
   switch (error._tag) {
@@ -42,6 +63,21 @@ function messageOf(error: ExpectedError): string {
 
     case "ServeError":
       return `Cannot use the address in SEGNO_HOST: ${String(error.cause)}`;
+
+    case "HttpClientError":
+      return unansweredMessage(error);
+
+    case "SchemaError":
+      return `The server gave an unexpected answer. It may have another version of Segno: ${error.message}`;
+
+    case "Unauthorized":
+      return "The server refused the token. SEGNO_TOKEN in the environment or the keyring is not the token of the server. If you changed the token, start the server again.";
+
+    case "RunNotFound":
+      return `No run has the ID ${error.id}`;
+
+    case "RunEnded":
+      return `The run ${error.id} already ended with the status "${error.status}"`;
 
     case "PlatformError":
       return error.message;

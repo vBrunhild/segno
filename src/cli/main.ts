@@ -1,9 +1,12 @@
 /** The program `segno`. */
 import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { Console, Effect, Layer } from "effect";
+import { Console, Effect, Layer, Option } from "effect";
 import { Argument, Command } from "effect/cli";
+import { FetchHttpClient } from "effect/http";
+import { RunId } from "../api.ts";
 import { checkWorkflow } from "./check-workflow.ts";
 import { toUserError } from "./errors.ts";
+import { cancelRun, showRun, showRuns } from "./runs.ts";
 import { serve } from "./serve.ts";
 import { settingsLayer } from "./settings.ts";
 import { setup } from "./setup.ts";
@@ -43,12 +46,40 @@ const serveCommand = Command.make("serve", {}, () =>
   ),
 ).pipe(Command.withDescription("Start the server"));
 
+const runId = Argument.String("id").pipe(
+  Argument.withSchema(RunId),
+  Argument.withDescription("The ID of a run"),
+);
+
+const status = Command.make(
+  "status",
+  { id: Argument.optional(runId) },
+  Effect.fn(
+    function* ({ id }) {
+      if (Option.isNone(id)) return yield* showRuns();
+
+      yield* showRun(id.value);
+    },
+    Effect.mapError((error) => toUserError(error)),
+  ),
+).pipe(
+  Command.withDescription(
+    "Show one run, or the runs in progress and the last ended runs",
+  ),
+);
+
+const cancel = Command.make("cancel", { id: runId }, ({ id }) =>
+  cancelRun(id).pipe(Effect.mapError((error) => toUserError(error))),
+).pipe(Command.withDescription("Cancel a run"));
+
 const segno = Command.make("segno").pipe(
   Command.withDescription("Run workflows of agents and code"),
-  Command.withSubcommands([setupCommand, serveCommand, check]),
+  Command.withSubcommands([setupCommand, serveCommand, check, status, cancel]),
 );
 
 Command.run(segno, { version: "0.0.0" }).pipe(
-  Effect.provide(Layer.merge(BunServices.layer, settingsLayer)),
+  Effect.provide(
+    Layer.mergeAll(BunServices.layer, FetchHttpClient.layer, settingsLayer),
+  ),
   BunRuntime.runMain,
 );

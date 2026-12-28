@@ -519,7 +519,7 @@ The server has an HTTP API with JSON, built with `effect/http-api`. The CLI uses
 
 Three settings are secrets: `SEGNO_TOKEN`, `SEGNO_DATABASE_URL` and `SEGNO_RADIUS_API_KEY`. `segno setup` saves them in the keyring of the desktop, and all commands read them from there. It creates the token itself. A second `segno setup` can change one secret and keeps the others. Segno never writes a secret to a plain file.
 
-A variable of the environment has priority over the keyring. If `SEGNO_TOKEN` is in the environment, Segno does not use the keyring at all, because a server without a desktop has none. All other settings come only from the environment.
+A variable of the environment has priority over the keyring. If `SEGNO_TOKEN` is in the environment, Segno does not use the keyring at all, because a server without a desktop has none. All other settings come only from the environment. `SEGNO_URL` is the address of the server for the commands, by default `http://127.0.0.1:4747`.
 
 A locked keyring looks empty to a program that reads it. `segno setup` therefore first writes a test entry, so that the desktop asks the user to unlock the keyring. Otherwise it could replace a good token.
 

@@ -15,7 +15,7 @@ import { processWorkersLayer } from "../../server/process-workers.ts";
 import { apiLayer } from "../../server/server.ts";
 import { deleteUnusedDisks } from "../../server/vm-cleanup.ts";
 import { ImageId } from "../../vm/vmd.ts";
-import { connect } from "../client.ts";
+import { connect } from "../../client.ts";
 import { startPostgres } from "../postgres.ts";
 
 const [model, image] = process.argv.slice(2);

@@ -25,7 +25,7 @@ import {
 } from "../api.ts";
 import { buildWorkflow } from "../build-workflow.ts";
 import { bundleOf, testBundle } from "../testing/bundles.ts";
-import { connect } from "../testing/client.ts";
+import { connect } from "../client.ts";
 import { startPostgres } from "../testing/postgres.ts";
 import { processWorkersLayer } from "./process-workers.ts";
 import { apiLayer } from "./server.ts";
