@@ -2,9 +2,58 @@
 
 Segno runs workflows that hand work between agents and code. A workflow is a TypeScript program with [Effect](https://effect.website). A run continues after a crash or a restart, and you can follow it on a live board.
 
-Segno runs on Linux and needs Postgres. Agents with a shell or files also need [segno-vmd](docs/design.md), which starts their virtual machines.
+Segno runs on Linux and needs Postgres. Agents with a shell also need `segno-vmd`, a small root service that starts their virtual machines, and `/dev/kvm`.
 
-## Install
+## Install on NixOS
+
+The module installs Segno, its database and `segno-vmd`. Add this repository to the inputs of your flake, and then the module to your system:
+
+```nix
+{
+  imports = [inputs.segno.nixosModules.default];
+
+  services.segno = {
+    enable = true;
+    user = "<you>";
+  };
+}
+```
+
+The module already contains `segno-vmd`, so remove an earlier import of its own module. After the rebuild, save the secrets once:
+
+```bash
+segno setup
+```
+
+It asks for the API key of Radius and saves it in the keyring of your desktop, together with a new token for the server. The server starts with your desktop. After the first setup, it starts within 10 seconds. Then open the live board:
+
+```bash
+segno board
+```
+
+The log of the server is in `journalctl --user --unit segno`.
+
+Postgres listens only on a local socket and knows you from your Linux user, so it needs no password and no port.
+
+### Images for virtual machines
+
+Import a directory with an `image.json`. The command prints the ID of the image:
+
+```bash
+sudo segno-vmd import <directory>
+```
+
+Then give the image a name that workflows can use:
+
+```nix
+systemd.user.services.segno.environment.SEGNO_VM_IMAGES = builtins.toJSON {
+  <name> = "<ID>";
+};
+```
+
+The defaults allow 3 virtual machines at a time, each with at most 2048 MiB of memory and 2 CPUs. Change them with `maxVms`, `maxMemoryMib` and `maxCpus` in `services.segno-vmd`.
+
+## Install only the program
 
 ```bash
 nix profile install <path of this repository>
@@ -12,15 +61,7 @@ segno setup
 segno serve
 ```
 
-`segno setup` asks for the address of the database and the API key of Radius. It saves them in the keyring of your desktop, together with a new token for the server.
-
-On a machine without a keyring, set `SEGNO_TOKEN` (at least 16 characters), `SEGNO_DATABASE_URL` and `SEGNO_RADIUS_API_KEY` in the environment.
-
-Open the live board from another terminal:
-
-```bash
-segno board
-```
+`segno setup` then also asks for the address of your Postgres database. On a machine without a keyring, set `SEGNO_TOKEN` (at least 16 characters), `SEGNO_DATABASE_URL` and `SEGNO_RADIUS_API_KEY` in the environment.
 
 ## Write a workflow
 
@@ -102,4 +143,4 @@ bun test src
 
 `bun run fix` formats the code. `nix flake check` tests the package with real virtual machines. The [design](docs/design.md) explains how Segno works, and the [coding guidelines](docs/coding.md) how to change it.
 
-Segno uses adapted text of [acp-kernel](https://github.com/ranxianglei/acp-kernel) and [billion-context](https://github.com/ranxianglei/billion-context), see [the third-party notices](THIRD_PARTY_NOTICES.md).
+Segno has the [MIT license](LICENSE). It uses adapted text of [acp-kernel](https://github.com/ranxianglei/acp-kernel) and [billion-context](https://github.com/ranxianglei/billion-context), see [the third-party notices](THIRD_PARTY_NOTICES.md).
