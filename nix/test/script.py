@@ -1,7 +1,8 @@
 import json
 import uuid
 
-API = "http://127.0.0.1:4747/runs"
+SERVER = "http://127.0.0.1:4747"
+API = f"{SERVER}/runs"
 AUTHORIZATION = "Authorization: Bearer a-token-for-the-tests"
 
 
@@ -9,10 +10,19 @@ def import_image(directory: str) -> str:
     return machine.succeed(f"segno-vmd import {directory}").strip()
 
 
+def deploy(program: str) -> None:
+    machine.succeed(
+        f"jq --raw-input --slurp '{{code: .}}' {program} > /tmp/deploy.json",
+        f"curl --silent --show-error --fail-with-body -H '{AUTHORIZATION}' "
+        f"-H 'Content-Type: application/json' --data-binary @/tmp/deploy.json {SERVER}/workflows/deploy",
+    )
+
+
 def submit(workflow: str, payload: dict) -> str:
     submission = {
         "requestId": str(uuid.uuid4()),
-        "target": {"by": "workflow", "name": workflow},
+        "workflow": workflow,
+        "source": "test",
         "input": payload,
         "again": False,
     }
@@ -55,7 +65,8 @@ with subtest("a run keeps its files when its worker or its VM stops"):
     # The port opens before the API is ready. Until then, the answer is 503.
     machine.wait_until_succeeds(f"curl --silent --fail -H '{AUTHORIZATION}' {API}/", timeout=60)
 
-    run_id = submit("SurviveStops", {"log": "/home/segno/log"})
+    deploy("/etc/segno/worker.js")
+    run_id = submit("tests/SurviveStops", {"log": "/home/segno/log"})
     run = ended_run(run_id)
 
     assert run["status"] == "succeeded", run

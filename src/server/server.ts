@@ -5,7 +5,6 @@ import { HttpRouter } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Api, Authorization, type CostLimit, Unauthorized } from "../api.ts";
-import type { Registry } from "../registry.ts";
 import { boardLayer } from "./board.ts";
 import { Bundles } from "./bundles.ts";
 import { Runs } from "./runs.ts";
@@ -64,7 +63,6 @@ const WorkflowsHandlers = HttpApiBuilder.group(
 
 /** The API without an HTTP server and a database, so tests can choose both. */
 export const apiLayer = (options: {
-  readonly registry: Registry;
   readonly token: Redacted.Redacted;
   readonly defaultCostLimit: CostLimit;
 }) =>
@@ -76,33 +74,26 @@ export const apiLayer = (options: {
       Layer.merge(boardLayer),
     ),
   ).pipe(
-    Layer.provide(Runs.layer(options.registry, options.defaultCostLimit)),
+    Layer.provide(Runs.layer(options.defaultCostLimit)),
     Layer.provide(Bundles.layer),
     Layer.provide(TablesLayer),
   );
 
 /** The complete server. It fails to start without a token or without Postgres. */
-export const serverLayer = (
-  registry: Registry,
-  processWorkerCommand: ReadonlyArray<string>,
-) =>
-  Layer.unwrap(
-    Effect.map(
-      Settings,
-      ({ token, databaseUrl, hostname, port, costLimit, vms, models }) =>
-        processWorkersLayer({
-          command: processWorkerCommand,
-          databaseUrl,
-          vms,
-          models,
-        }).pipe(
-          Layer.merge(vmCleanupLayer(vms.socket)),
-          Layer.provideMerge(
-            apiLayer({ registry, token, defaultCostLimit: costLimit }),
-          ),
-          Layer.provide(BunServices.layer),
-          Layer.provide(PgClient.layer({ url: databaseUrl })),
-          Layer.provide(BunHttpServer.layer({ hostname, port })),
-        ),
-    ),
-  );
+export const serverLayer = Layer.unwrap(
+  Effect.map(
+    Settings,
+    ({ token, databaseUrl, hostname, port, costLimit, vms, models }) =>
+      processWorkersLayer({
+        databaseUrl,
+        vms,
+        models,
+      }).pipe(
+        Layer.merge(vmCleanupLayer(vms.socket)),
+        Layer.provideMerge(apiLayer({ token, defaultCostLimit: costLimit })),
+        Layer.provide(BunServices.layer),
+        Layer.provide(PgClient.layer({ url: databaseUrl })),
+        Layer.provide(BunHttpServer.layer({ hostname, port })),
+      ),
+  ),
+);

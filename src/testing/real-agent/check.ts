@@ -11,14 +11,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModelSettings } from "../../agent/settings.ts";
 import { CostLimit, RequestId } from "../../api.ts";
-import { makeRegistry } from "../../registry.ts";
 import { processWorkersLayer } from "../../server/process-workers.ts";
 import { apiLayer } from "../../server/server.ts";
 import { deleteUnusedDisks } from "../../server/vm-cleanup.ts";
 import { ImageId } from "../../vm/vmd.ts";
 import { connect } from "../client.ts";
 import { startPostgres } from "../postgres.ts";
-import { RepairScript } from "./workflow.ts";
 
 const [model, image] = process.argv.slice(2);
 if (model === undefined || image === undefined)
@@ -27,17 +25,20 @@ if (model === undefined || image === undefined)
 const TOKEN = "a-token-for-the-tests";
 const SOCKET = "/run/segno-vmd/vmd.sock";
 
-const registry = makeRegistry([RepairScript]);
-
 const check = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const client = yield* connect(TOKEN);
   const log = join(mkdtempSync(join(tmpdir(), "segno-real-")), "log");
 
+  const worker = join(import.meta.dir, "worker.ts");
+  const { name } = yield* client.workflows.deploy({
+    payload: { code: `import ${JSON.stringify(worker)};` },
+  });
+
   const { run } = yield* client.runs.submit({
     payload: {
       requestId: RequestId.make(crypto.randomUUID()),
-      workflow: "RepairScript",
+      workflow: name,
       source: "test",
       input: { log, model },
       again: false,
@@ -76,14 +77,12 @@ const program = Effect.gen(function* () {
   const databaseUrl = Redacted.make(url);
 
   const layer = processWorkersLayer({
-    command: [process.execPath, join(import.meta.dir, "worker.ts")],
     databaseUrl,
     vms: { socket: SOCKET, images: { test: ImageId.make(image) } },
     models,
   }).pipe(
     Layer.provideMerge(
       apiLayer({
-        registry,
         token: Redacted.make(TOKEN),
         defaultCostLimit: CostLimit.make(1),
       }),

@@ -1,4 +1,4 @@
-import { runProcessWorker } from "../../process-worker.ts";
+import { runBundle } from "../../bundle-program.ts";
 import { RepairScript } from "./workflow.ts";
 
-runProcessWorker([RepairScript]);
+runBundle(RepairScript, { repository: "tests" });

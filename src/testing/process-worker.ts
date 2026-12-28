@@ -1,10 +1,10 @@
-/** The worker program of the tests. */
+/** The program of the bundles of the tests. */
 import { Config, Effect, Layer, Schema } from "effect";
 import { MessageStorage, type Reply } from "effect/cluster";
 import { SqlClient } from "effect/sql";
 import { Workflow } from "effect/workflow";
 import { messageStorageLayer } from "../engine.ts";
-import { runProcessWorker } from "../process-worker.ts";
+import { runBundle } from "../bundle-program.ts";
 import { readLog, TestInput, workflows, write } from "./workflows.ts";
 
 /** The engine also saves a temporary `Suspended` for a step that the workflow did not reach yet. */
@@ -83,4 +83,8 @@ const observedStorageLayer = Layer.effect(
   }).pipe(Effect.orDie),
 ).pipe(Layer.provide(messageStorageLayer));
 
-runProcessWorker(workflows, { storage: observedStorageLayer });
+export const runTestWorkflow = (name: string, builtWith = Bun.version) =>
+  runBundle(
+    workflows.find((workflow) => workflow.name === name),
+    { repository: "tests", builtWith, storage: observedStorageLayer },
+  );

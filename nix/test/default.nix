@@ -61,7 +61,7 @@ in
         serviceConfig = {
           User = "segno";
           EnvironmentFile = "/run/segno-images";
-          ExecStart = "${pkgs.bun}/bin/bun --no-install ${programs}/server.js ${programs}/worker.js";
+          ExecStart = "${pkgs.bun}/bin/bun --no-install ${programs}/server.js";
         };
       };
     };

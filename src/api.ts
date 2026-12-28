@@ -201,7 +201,7 @@ export const Submission = Schema.Struct({
   /** A retry with the same ID returns the same run. */
   requestId: RequestId,
 
-  workflow: Schema.NonEmptyString,
+  workflow: WorkflowName,
   input: Schema.Json,
 
   /** The program that sends the task, for example `cli`. */
@@ -285,7 +285,7 @@ export class Api extends HttpApi.make("segno").add(
       HttpApiEndpoint.post("submit", "/", {
         payload: Submission,
         success: Schema.Struct({ run: Run, created: Schema.Boolean }),
-        error: [UnknownWorkflow, InvalidInput],
+        error: [UnknownWorkflow, InvalidInput, BundleFailed],
       }),
       HttpApiEndpoint.get("list", "/", { success: Schema.Array(RunSummary) }),
       HttpApiEndpoint.get("get", "/:id", {

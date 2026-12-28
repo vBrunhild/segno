@@ -114,7 +114,10 @@ const bundle = Effect.fn("bundle")(function* (
           [ENTRYPOINT]: `
             import workflow from ${JSON.stringify(main)};
             import { runBundle } from ${JSON.stringify(`${import.meta.dir}/bundle-program.ts`)};
-            runBundle(workflow, { repository: ${JSON.stringify(repository)} });
+            runBundle(workflow, {
+              repository: ${JSON.stringify(repository)},
+              builtWith: ${JSON.stringify(Bun.version)},
+            });
           `,
         },
         plugins: [packagesOfSegno],

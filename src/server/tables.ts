@@ -159,6 +159,12 @@ const addBundles = Effect.gen(function* () {
   `;
 });
 
+const addVersionToRuns = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`ALTER TABLE runs ADD COLUMN version text REFERENCES bundles (version)`;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
@@ -171,6 +177,7 @@ export const TablesLayer = Layer.effectDiscard(
       "0007_add_given_approvals": addGivenApprovals,
       "0008_replace_kind_with_source": replaceKindWithSource,
       "0009_add_bundles": addBundles,
+      "0010_add_version_to_runs": addVersionToRuns,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

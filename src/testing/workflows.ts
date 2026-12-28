@@ -499,7 +499,40 @@ const Fail = defineWorkflow({
   run: () => Effect.fail("the checks failed"),
 });
 
+const Fix = defineWorkflow({
+  name: "Fix",
+  description: "Fixes an issue",
+  input: Schema.Struct({ issue: Schema.Finite }),
+  output: Schema.Void,
+  sameWork: ({ issue }) => String(issue),
+  run: () => Effect.void,
+});
+
+const Research = defineWorkflow({
+  name: "Research",
+  description: "Researches a topic",
+  input: Schema.Struct({ topic: Schema.String }),
+  output: Schema.Void,
+  sameWork: ({ topic }) => topic,
+  costLimit: 20,
+  run: () => Effect.void,
+});
+
+const workflowNamed = (name: string) =>
+  defineWorkflow({
+    name,
+    description: "Does nothing",
+    input: Schema.Struct({ id: Schema.String }),
+    output: Schema.Void,
+    sameWork: ({ id }) => id,
+    run: () => Effect.void,
+  });
+
 export const workflows: ReadonlyArray<DefinedWorkflow> = [
+  Fix,
+  Research,
+  workflowNamed("First"),
+  workflowNamed("Second"),
   Approve,
   ApproveBesideStep,
   Crash,

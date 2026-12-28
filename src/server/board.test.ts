@@ -7,7 +7,6 @@ import {
   Redacted,
   References,
   Schedule,
-  Schema,
   type Scope,
 } from "effect";
 import { HttpClient, HttpServer } from "effect/http";
@@ -17,16 +16,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CostLimit, RequestId, type RunId } from "../api.ts";
 import { insertEvent } from "../run-events.ts";
-import { makeRegistry } from "../registry.ts";
 import {
   evaluate,
   openPage,
   setOffline,
   waitForText,
 } from "../testing/browser.ts";
+import { testBundle } from "../testing/bundles.ts";
 import { connect } from "../testing/client.ts";
 import { startPostgres } from "../testing/postgres.ts";
-import { defineWorkflow } from "../workflow.ts";
 import { apiLayer } from "./server.ts";
 
 setDefaultTimeout(60_000);
@@ -38,22 +36,6 @@ const FILES = {
   "/board.js": "text/javascript; charset=utf-8",
   "/board.css": "text/css; charset=utf-8",
 };
-
-const workflowNamed = (name: string) =>
-  defineWorkflow({
-    name,
-    description: "A workflow for the tests",
-    input: Schema.Struct({ id: Schema.String }),
-    output: Schema.Void,
-    sameWork: ({ id }) => id,
-    run: () => Effect.void,
-  });
-
-const registry = makeRegistry([
-  workflowNamed("First"),
-  workflowNamed("Second"),
-  workflowNamed(HOSTILE),
-]);
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 beforeAll(async () => {
@@ -73,7 +55,6 @@ async function withBoard<A, E>(
 ): Promise<A> {
   const { url } = await postgres.createDatabase();
   const layer = apiLayer({
-    registry,
     token: Redacted.make(TOKEN),
     defaultCostLimit: CostLimit.make(5),
   }).pipe(
@@ -93,10 +74,13 @@ async function withBoard<A, E>(
 
 const submit = Effect.fn("submit")(function* (workflow: string) {
   const client = yield* connect(TOKEN);
+  const { name } = yield* client.workflows.deploy({
+    payload: { code: testBundle(workflow) },
+  });
   const { run } = yield* client.runs.submit({
     payload: {
       requestId: RequestId.make(crypto.randomUUID()),
-      workflow,
+      workflow: name,
       source: "test",
       input: { id: crypto.randomUUID() },
       again: false,
@@ -158,7 +142,7 @@ const saveStep = Effect.fn("saveStep")(function* (
   yield* sql`
     WITH next AS (SELECT count(*) + 1 AS id FROM runs_v1_messages), message AS (
       INSERT INTO runs_v1_messages (id, request_id, shard_id, entity_type, entity_id, kind, tag, payload)
-      SELECT id, id, 'shard', 'Workflow/First', ${runId}, 0, 'activity', ${message} FROM next
+      SELECT id, id, 'shard', 'Workflow/tests/First', ${runId}, 0, 'activity', ${message} FROM next
     )
     INSERT INTO runs_v1_replies (id, request_id, kind, payload)
     SELECT id, id, 0, ${reply} FROM next
@@ -286,7 +270,7 @@ test("a run that ends moves down and keeps the focus", () =>
           view,
           "[document.activeElement.hash, document.querySelector('td a').textContent]",
         ),
-      ).toEqual([`#/runs/${second.id}`, "First"]);
+      ).toEqual([`#/runs/${second.id}`, "tests/First"]);
     }),
   ));
 
@@ -317,7 +301,9 @@ test("the list shows what a run waits for", () =>
 test("a workflow name with HTML stays text", () =>
   withBoard((url) =>
     Effect.gen(function* () {
-      yield* submit(HOSTILE);
+      const sql = yield* SqlClient.SqlClient;
+      const run = yield* submit("First");
+      yield* sql`UPDATE runs SET workflow = ${HOSTILE} WHERE id = ${run.id}`;
 
       yield* expectNoHtml(yield* openBoard(url));
     }),
@@ -487,7 +473,7 @@ test("a confirmation shows only facts from Segno", () =>
       yield* waitForText(view, "Approve merge");
 
       const facts = [
-        "Workflow: First",
+        "Workflow: tests/First",
         `Run: ${run.id}`,
         "Status: running",
         "Cost: $0.00",
@@ -670,7 +656,7 @@ test("the server serves the board from one bundled file", async () => {
   });
 
   const port = 20_000 + Math.floor(Math.random() * 10_000);
-  const server = Bun.spawn([process.execPath, "server.js", "server.js"], {
+  const server = Bun.spawn([process.execPath, "server.js"], {
     cwd: directory,
     env: {
       ...process.env,

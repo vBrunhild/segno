@@ -15,7 +15,7 @@ Build each workflow into a full bundle, save it under its hash, and continue eac
 
 Decided: agent prompts and tools are part of the bundle. The workflow names the model of each conversation, so the model is part of the bundle too.
 
-- [ ] Save the Bun version with each bundle, and show both versions on a run when the worker uses another one
-- [ ] Stop a run with a clear reason when its bundle cannot run
+- [x] Save the Bun version with each bundle, and show both versions on a run when the worker uses another one
+- [x] Stop a run with a clear reason when its bundle cannot run
 - [ ] Delete a bundle when no run or resource needs it
-- [ ] Add a test for the hash: changes of format keep it, changes of logic change it
+- [x] Add a test for the hash: changes of format keep it, changes of logic change it

@@ -113,14 +113,19 @@ const StoredRun = Schema.Struct({
 });
 
 export function runProcessWorker(
-  workflows: ReadonlyArray<DefinedWorkflow>,
+  definedWorkflow: DefinedWorkflow,
   options: {
+    /** The version of Bun that built the program. */
+    readonly builtWith?: string;
     readonly storage?: typeof messageStorageLayer;
     readonly models?: Layer.Layer<Models, Config.ConfigError>;
   } = {},
 ): void {
-  const { storage = messageStorageLayer, models = radiusModelsLayer() } =
-    options;
+  const {
+    builtWith = Bun.version,
+    storage = messageStorageLayer,
+    models = radiusModelsLayer(),
+  } = options;
   const worker = {
     id: ProcessWorkerId.make(crypto.randomUUID()),
     stop: exit(1),
@@ -130,16 +135,19 @@ export function runProcessWorker(
     const sql = yield* SqlClient.SqlClient;
     yield* holdLock(runId);
     yield* insertEvent(runId, { _tag: "WorkerStarted" });
+    if (builtWith !== Bun.version)
+      yield* insertEvent(runId, {
+        _tag: "LogWritten",
+        level: "WARN",
+        message: `Built with Bun ${builtWith}, runs with Bun ${Bun.version}`,
+        annotations: {},
+      });
 
     const [row] =
       yield* sql`SELECT workflow, input FROM runs WHERE id = ${runId}`;
     const run = yield* Schema.decodeUnknownEffect(StoredRun)(row);
 
-    const defined = workflows.find(({ name }) => name === run.workflow);
-    if (defined === undefined)
-      return yield* Effect.die(`The worker has no workflow "${run.workflow}"`);
-
-    const workflow = defined.runnable(run.workflow);
+    const workflow = definedWorkflow.runnable(run.workflow);
 
     const outcome = yield* Effect.gen(function* () {
       yield* workflow.start(runId, run.input);

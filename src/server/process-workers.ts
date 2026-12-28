@@ -4,6 +4,7 @@ import {
   Effect,
   FiberMap,
   Layer,
+  Option,
   Redacted,
   Schedule,
   Schema,
@@ -12,11 +13,12 @@ import { ChildProcess } from "effect/process";
 import { SqlClient } from "effect/sql";
 import { modelEnvironment, type ModelSettings } from "../agent/settings.ts";
 import { RunId } from "../api.ts";
-import { NAMESPACE } from "../bundle-process.ts";
+import { bundleCommand } from "../bundle-process.ts";
 import { selectRunsWithWork, selectSavedSteps } from "../engine.ts";
 import { EXIT_LOCKED } from "../process-worker.ts";
 import { insertEvent } from "../run-events.ts";
 import { vmEnvironment, type VmSettings } from "../vm/settings.ts";
+import { Bundles } from "./bundles.ts";
 
 const MAX_CRASHES = 5;
 
@@ -29,8 +31,6 @@ const decodeCrashes = Schema.decodeUnknownEffect(
 );
 
 export const processWorkersLayer = (options: {
-  /** A program that calls `runProcessWorker`. Its paths are absolute. */
-  readonly command: ReadonlyArray<string>;
   readonly databaseUrl: Redacted.Redacted;
   readonly vms: VmSettings;
   readonly models: ModelSettings;
@@ -38,6 +38,7 @@ export const processWorkersLayer = (options: {
   Layer.effectDiscard(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const bundles = yield* Bundles;
       const workers = yield* FiberMap.make<RunId>();
       const { PATH, HOME } = yield* Config.all({
         PATH: Config.String("PATH"),
@@ -47,35 +48,47 @@ export const processWorkersLayer = (options: {
       /** The exit code, or undefined if a signal stopped the worker. */
       const runProcess = Effect.fn("ProcessWorkers.runProcess")(function* (
         runId: RunId,
+        code: Uint8Array,
       ) {
-        const worker = yield* ChildProcess.make(
-          "unshare",
-          [...NAMESPACE, ...options.command],
-          {
-            // Bun loads the file `.env` of its working directory.
-            cwd: "/",
-            // The worker does not get the token of the server.
-            env: {
-              PATH,
-              HOME,
-              SEGNO_RUN_ID: runId,
-              SEGNO_DATABASE_URL: options.databaseUrl,
-              ...vmEnvironment(options.vms),
-              ...modelEnvironment(options.models),
-            },
-            stdin: "ignore",
-            stdout: "inherit",
-            stderr: "inherit",
-            // unshare blocks SIGTERM while it waits.
-            killSignal: "SIGKILL",
+        const [program, ...args] = yield* bundleCommand(code, "run");
+        const worker = yield* ChildProcess.make(program, args, {
+          // Bun loads the file `.env` of its working directory.
+          cwd: "/",
+          // The worker does not get the token of the server.
+          env: {
+            PATH,
+            HOME,
+            SEGNO_RUN_ID: runId,
+            SEGNO_DATABASE_URL: options.databaseUrl,
+            ...vmEnvironment(options.vms),
+            ...modelEnvironment(options.models),
           },
-        );
+          stdin: "ignore",
+          stdout: "inherit",
+          stderr: "inherit",
+          // unshare blocks SIGTERM while it waits.
+          killSignal: "SIGKILL",
+        });
 
         return yield* worker.exitCode.pipe(
           Effect.map((code) => Number(code)),
           Effect.orElseSucceed(() => undefined),
         );
       }, Effect.scoped);
+
+      const failRun = Effect.fn("ProcessWorkers.failRun")(function* (
+        runId: RunId,
+        failure: string,
+      ) {
+        const failed = yield* sql`
+          UPDATE runs SET status = 'failed', failure = ${failure}, ended_at = now()
+          WHERE id = ${runId} AND ended_at IS NULL
+          RETURNING id
+        `;
+        if (failed.length === 0) return;
+
+        yield* insertEvent(runId, { _tag: "Ended", status: "failed", failure });
+      }, sql.withTransaction);
 
       /** Returns the number of crashes since the last saved step, or nothing for an ended run. */
       const saveCrash = Effect.fn("ProcessWorkers.saveCrash")(function* (
@@ -103,12 +116,10 @@ export const processWorkersLayer = (options: {
         });
         if (crashes < MAX_CRASHES) return crashes;
 
-        const failure = `The worker crashed ${crashes} times without saving a step`;
-        yield* sql`
-          UPDATE runs SET status = 'failed', failure = ${failure}, ended_at = now()
-          WHERE id = ${runId}
-        `;
-        yield* insertEvent(runId, { _tag: "Ended", status: "failed", failure });
+        yield* failRun(
+          runId,
+          `The worker crashed ${crashes} times without saving a step`,
+        );
 
         return crashes;
       }, sql.withTransaction);
@@ -141,13 +152,20 @@ export const processWorkersLayer = (options: {
         `;
         if (started.length === 0) return;
 
-        const code = yield* runProcess(runId);
-        if (code === 0) return;
+        const code = yield* bundles.codeOfRun(runId);
+        if (Option.isNone(code))
+          return yield* failRun(
+            runId,
+            "The saved code of this run is missing or damaged",
+          );
+
+        const exitCode = yield* runProcess(runId, code.value);
+        if (exitCode === 0) return;
 
         // A worker of a previous server can still have the run. Wait for it.
-        if (code === EXIT_LOCKED) return yield* Effect.sleep("1 second");
+        if (exitCode === EXIT_LOCKED) return yield* Effect.sleep("1 second");
 
-        yield* recordCrash(runId, code);
+        yield* recordCrash(runId, exitCode);
       });
 
       const startProcessWorkers = Effect.gen(function* () {
@@ -178,4 +196,4 @@ export const processWorkersLayer = (options: {
         Effect.forkScoped,
       );
     }),
-  );
+  ).pipe(Layer.provide(Bundles.layer));

@@ -8,38 +8,22 @@ import {
   Layer,
   Redacted,
   References,
-  Schema,
 } from "effect";
 import { HttpClient } from "effect/http";
 import { SqlClient } from "effect/sql";
-import { CostLimit, RequestId, type RunId, type Submission } from "../api.ts";
-import { makeRegistry } from "../registry.ts";
+import {
+  CostLimit,
+  RequestId,
+  type RunId,
+  type Submission,
+  WorkflowName,
+} from "../api.ts";
+import { bundleOf, testBundle } from "../testing/bundles.ts";
 import { connect } from "../testing/client.ts";
 import { startPostgres } from "../testing/postgres.ts";
-import { defineWorkflow } from "../workflow.ts";
 import { apiLayer, serverLayer } from "./server.ts";
 
 const TOKEN = "a-token-for-the-tests";
-
-const registry = makeRegistry([
-  defineWorkflow({
-    name: "Fix",
-    description: "Fixes an issue",
-    input: Schema.Struct({ issue: Schema.Finite }),
-    output: Schema.Void,
-    sameWork: ({ issue }) => String(issue),
-    run: () => Effect.void,
-  }),
-  defineWorkflow({
-    name: "Research",
-    description: "Researches a topic",
-    input: Schema.Struct({ topic: Schema.String }),
-    output: Schema.Void,
-    sameWork: ({ topic }) => topic,
-    costLimit: 20,
-    run: () => Effect.void,
-  }),
-]);
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 beforeAll(async () => {
@@ -47,13 +31,21 @@ beforeAll(async () => {
 });
 afterAll(() => postgres.stop());
 
-/** Runs a test against a server with its own empty database. */
+const FIX = WorkflowName.make("tests/Fix");
+const RESEARCH = WorkflowName.make("tests/Research");
+
+const deploy = Effect.fn("deploy")(function* (code: string) {
+  const client = yield* connect(TOKEN);
+
+  return yield* client.workflows.deploy({ payload: { code } });
+});
+
+/** Runs a test against a server with its own database, where `Fix` is live. */
 async function withServer<A, E>(
   body: Effect.Effect<A, E, HttpClient.HttpClient | SqlClient.SqlClient>,
 ): Promise<A> {
   const { url } = await postgres.createDatabase();
   const layer = apiLayer({
-    registry,
     token: Redacted.make(TOKEN),
     defaultCostLimit: CostLimit.make(5),
   }).pipe(
@@ -63,12 +55,14 @@ async function withServer<A, E>(
     Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, "None")),
   );
 
-  return Effect.runPromise(Effect.provide(body, layer));
+  return Effect.runPromise(
+    deploy(testBundle("Fix")).pipe(Effect.andThen(body), Effect.provide(layer)),
+  );
 }
 
 const submission = (changes: Partial<Submission> = {}): Submission => ({
   requestId: RequestId.make(crypto.randomUUID()),
-  workflow: "Fix",
+  workflow: FIX,
   source: "test",
   input: { issue: 1 },
   again: false,
@@ -96,7 +90,7 @@ test("a submitted task becomes a queued run", () =>
 
       expect(created).toBe(true);
       expect(run).toMatchObject({
-        workflow: "Fix",
+        workflow: FIX,
         attempt: 1,
         status: "queued",
         input: { issue: 1 },
@@ -223,14 +217,14 @@ test("a task that cannot run is rejected with the reason", () =>
       const reject = (changes: Partial<Submission>) =>
         Effect.flip(client.runs.submit({ payload: submission(changes) }));
 
-      expect(yield* reject({ workflow: "Other" })).toMatchObject({
+      expect(yield* reject({ workflow: RESEARCH })).toMatchObject({
         _tag: "UnknownWorkflow",
-        workflow: "Other",
+        workflow: RESEARCH,
       });
 
       expect(yield* reject({ input: { issue: "one" } })).toMatchObject({
         _tag: "InvalidInput",
-        workflow: "Fix",
+        workflow: FIX,
         reason: expect.stringContaining("issue"),
       });
 
@@ -253,7 +247,7 @@ test("a request without the right token is rejected", () =>
 
 async function startError(settings: Record<string, string>): Promise<string> {
   const exit = await Effect.runPromiseExit(
-    Effect.scoped(Layer.build(serverLayer(registry, ["false"]))).pipe(
+    Effect.scoped(Layer.build(serverLayer)).pipe(
       Effect.provide(
         ConfigProvider.layer(ConfigProvider.fromUnknown(settings)),
       ),
@@ -294,10 +288,11 @@ test("a workflow can have its own cost limit", () =>
   withServer(
     Effect.gen(function* () {
       const client = yield* connect(TOKEN);
+      yield* deploy(testBundle("Research"));
       const usual = yield* client.runs.submit({ payload: submission() });
       const expensive = yield* client.runs.submit({
         payload: submission({
-          workflow: "Research",
+          workflow: RESEARCH,
           input: { topic: "owls" },
         }),
       });
@@ -308,5 +303,63 @@ test("a workflow can have its own cost limit", () =>
         costLimit: 5,
       });
       expect(expensive.run).toMatchObject({ costLimit: 20 });
+    }),
+  ));
+
+test("a repeated request returns its run after a deploy that refuses the input", () =>
+  withServer(
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      const payload = submission();
+      const { run } = yield* client.runs.submit({ payload });
+
+      yield* deploy(
+        bundleOf(`{
+          name: "Fix",
+          description: "Has another input",
+          input: Schema.Struct({ url: Schema.String }),
+          output: Schema.Void,
+          sameWork: ({ url }) => url,
+          run: () => Effect.void,
+        }`),
+      );
+
+      expect(yield* client.runs.submit({ payload })).toEqual({
+        run,
+        created: false,
+      });
+
+      const refused = yield* client.runs
+        .submit({ payload: submission() })
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ _tag: "InvalidInput", workflow: FIX });
+      expect(yield* client.runs.list()).toHaveLength(1);
+    }),
+  ));
+
+test("a workflow that throws for an input starts no run", () =>
+  withServer(
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      yield* deploy(
+        bundleOf(`{
+          name: "Fix",
+          description: "Cannot name its work",
+          input: Schema.Struct({ issue: Schema.Finite }),
+          output: Schema.Void,
+          sameWork: () => { throw new Error("no key") },
+          run: () => Effect.void,
+        }`),
+      );
+
+      const error = yield* client.runs
+        .submit({ payload: submission() })
+        .pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "BundleFailed",
+        reason: expect.stringContaining("no key"),
+      });
+      expect(yield* client.runs.list()).toEqual([]);
     }),
   ));

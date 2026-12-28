@@ -9,27 +9,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelSettings } from "../agent/settings.ts";
 import { CostLimit, RequestId, type Run, RunId } from "../api.ts";
-import { makeRegistry } from "../registry.ts";
+import { testBundle } from "../testing/bundles.ts";
 import { connect } from "../testing/client.ts";
 import { startGuestProgram } from "../testing/guest.ts";
 import { startPostgres } from "../testing/postgres.ts";
 import { startFakeVmd } from "../testing/vmd.ts";
 import type { VmSettings } from "../vm/settings.ts";
 import { ImageId, VmId } from "../vm/vmd.ts";
-import { readLog, type TestInput, workflows } from "../testing/workflows.ts";
+import { readLog, type TestInput } from "../testing/workflows.ts";
 import { apiLayer } from "./server.ts";
 import { processWorkersLayer } from "./process-workers.ts";
 
 const TOKEN = "a-token-for-the-tests";
 
-const PROCESS_WORKER = [
-  process.execPath,
-  join(import.meta.dir, "../testing/process-worker.ts"),
-];
-
 const TEST_IMAGE = ImageId.make(`sha256:${"a".repeat(64)}`);
-
-const registry = makeRegistry(workflows);
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let logs: string;
@@ -61,14 +54,12 @@ async function withProcessWorkers<A, E>(
   const databaseUrl = Redacted.make(url);
 
   const layer = processWorkersLayer({
-    command: PROCESS_WORKER,
     databaseUrl,
     vms,
     models,
   }).pipe(
     Layer.provideMerge(
       apiLayer({
-        registry,
         token: Redacted.make(TOKEN),
         defaultCostLimit: costLimit,
       }),
@@ -84,17 +75,23 @@ async function withProcessWorkers<A, E>(
 
 const submit = Effect.fn("submit")(function* (
   workflow: string,
-  options: Pick<TestInput, "kill" | "crash"> = {},
+  options: Pick<TestInput, "kill" | "crash"> & {
+    readonly builtWith?: string;
+  } = {},
 ) {
+  const { builtWith, ...input } = options;
   const client = yield* connect(TOKEN);
+  const { name } = yield* client.workflows.deploy({
+    payload: { code: testBundle(workflow, builtWith) },
+  });
   const log = join(logs, crypto.randomUUID());
 
   const { run } = yield* client.runs.submit({
     payload: {
       requestId: RequestId.make(crypto.randomUUID()),
-      workflow,
+      workflow: name,
       source: "test",
-      input: { log, ...options },
+      input: { log, ...input },
       again: false,
     },
   });
@@ -182,6 +179,65 @@ function expectNoRepeatedSteps(lines: ReadonlyArray<string>) {
     expect(lines.slice(saved)).not.toContain(`ran ${name}`);
   }
 }
+
+const DAMAGED = "The saved code of this run is missing or damaged";
+
+test(
+  "a run does not continue on damaged code",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const { id } = yield* submit("Approve");
+        yield* waitFor(id, "suspended");
+
+        yield* sql`UPDATE bundles SET code = 'process.exit(0)'`;
+        yield* approve(id);
+
+        const run = yield* waitFor(id, ...ended);
+        expect(run).toMatchObject({ status: "failed", failure: DAMAGED });
+        const tags = (yield* eventsOf(id)).map(({ _tag }) => _tag);
+        expect(tags.filter((tag) => tag === "WorkerStarted")).toHaveLength(1);
+      }),
+    ),
+  20_000,
+);
+
+test("a run without a version starts no worker", () =>
+  withProcessWorkers(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const id = RunId.make(crypto.randomUUID());
+      yield* sql`
+        INSERT INTO runs (id, workflow, work_key, attempt, status, input, cost_limit)
+        VALUES (${id}, 'Approve', 'old', 1, 'queued', '{}', 5)
+      `;
+
+      yield* waitFor(id, ...ended);
+
+      expect(yield* eventsOf(id)).toEqual([
+        { _tag: "Ended", status: "failed", failure: DAMAGED },
+      ]);
+    }),
+  ));
+
+test("a run shows that another version of Bun built its code", () =>
+  withProcessWorkers(
+    Effect.gen(function* () {
+      const { id } = yield* submit("Sleep", { builtWith: "1.0.0" });
+
+      expect((yield* waitFor(id, ...ended)).status).toBe("succeeded");
+      expect((yield* eventsOf(id)).slice(0, 2)).toEqual([
+        { _tag: "WorkerStarted" },
+        {
+          _tag: "LogWritten",
+          level: "WARN",
+          message: `Built with Bun 1.0.0, runs with Bun ${Bun.version}`,
+          annotations: {},
+        },
+      ]);
+    }),
+  ));
 
 test(
   "a run waits without a worker and continues after the approval",

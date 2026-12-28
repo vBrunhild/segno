@@ -80,7 +80,7 @@ export function runBundle(
       return runToExit(answerWork(workflow, name));
 
     case "run":
-      return runProcessWorker([{ ...workflow, name }], workerOptions);
+      return runProcessWorker(workflow, workerOptions);
 
     default:
       throw new Error(`Unknown mode "${String(mode satisfies never)}"`);

@@ -1,12 +1,15 @@
 /** Saves tasks and runs, and decides if a task starts a new run. */
+import type { BunServices } from "@effect/platform-bun";
 import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient, type Statement } from "effect/sql";
 import {
   ApprovalNotFound,
+  type BundleFailed,
   type Conversation,
   type CostLimit,
   type InvalidInput,
   Run,
+  type RequestId,
   RunEnded,
   type RunEvent,
   type RunId,
@@ -15,11 +18,12 @@ import {
   SavedRunEvent,
   type Submission,
   type UnknownWorkflow,
+  type WorkflowVersion,
 } from "../api.ts";
+import { workOf } from "../bundle-process.ts";
 import { selectNextTimer, selectStepReplies } from "../engine.ts";
-import type { Registry } from "../registry.ts";
-import type { DefinedWorkflow } from "../workflow.ts";
 import { insertEvent } from "../run-events.ts";
+import { Bundles } from "./bundles.ts";
 import { conversationOf } from "./conversations.ts";
 import { sendApproval, sendCancel, sendLimitChanged } from "./messages.ts";
 
@@ -66,7 +70,7 @@ export class Runs extends Context.Service<
       submission: Submission,
     ): Effect.Effect<
       { readonly run: Run; readonly created: boolean },
-      UnknownWorkflow | InvalidInput
+      UnknownWorkflow | InvalidInput | BundleFailed
     >;
 
     /** Runs in progress first, then ended runs. Newest first in both groups. */
@@ -102,11 +106,13 @@ export class Runs extends Context.Service<
     cancel(id: RunId): Effect.Effect<void, RunNotFound | RunEnded>;
   }
 >()("segno/server/Runs") {
-  static readonly layer = (registry: Registry, defaultCostLimit: CostLimit) =>
+  static readonly layer = (defaultCostLimit: CostLimit) =>
     Layer.effect(
       Runs,
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        const bundles = yield* Bundles;
+        const services = yield* Effect.context<BunServices.BunServices>();
 
         const summaryColumns = sql`${sql.literal(
           `runs.id, runs.workflow, runs.attempt, runs.status, runs.created_at AS "createdAt", runs.ended_at AS "endedAt",
@@ -121,19 +127,23 @@ export class Runs extends Context.Service<
           END AS "wakesAt"`;
         const columns = sql`${summaryColumns}, runs.input, runs.result, runs.failure`;
 
+        const findReceived = (requestId: RequestId) =>
+          sql`
+            SELECT ${columns} FROM tasks JOIN runs ON runs.id = tasks.run_id
+            WHERE tasks.request_id = ${requestId}
+          `.pipe(decodeRuns);
+
         const save = Effect.fn("Runs.save")(function* (
           submission: Submission,
-          { name: workflow, costLimit }: DefinedWorkflow,
-          workKey: string,
+          version: WorkflowVersion,
+          { workKey, costLimit }: Effect.Success<ReturnType<typeof workOf>>,
         ) {
+          const { workflow } = submission;
+
           // Submissions for the same work wait for each other, so only one of them starts a run.
           yield* sql`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([workflow, workKey])}, 0))`;
 
-          const [received] = yield* sql`
-            SELECT ${columns} FROM tasks JOIN runs ON runs.id = tasks.run_id
-            WHERE tasks.request_id = ${submission.requestId}
-          `.pipe(decodeRuns);
-
+          const [received] = yield* findReceived(submission.requestId);
           if (received) return { run: received, created: false };
 
           const [latest] = yield* sql`
@@ -148,8 +158,8 @@ export class Runs extends Context.Service<
           const [run] = reuse
             ? [latest]
             : yield* sql`
-                INSERT INTO runs (workflow, work_key, attempt, status, input, cost_limit)
-                VALUES (${workflow}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json, ${costLimit ?? defaultCostLimit})
+                INSERT INTO runs (workflow, version, work_key, attempt, status, input, cost_limit)
+                VALUES (${workflow}, ${version}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json, ${costLimit ?? defaultCostLimit})
                 RETURNING ${columns}
               `.pipe(decodeRuns);
 
@@ -197,10 +207,18 @@ export class Runs extends Context.Service<
 
         return Runs.of({
           submit: Effect.fn("Runs.submit")(function* (submission) {
-            const workflow = yield* registry.resolve(submission.workflow);
-            const workKey = yield* workflow.workKey(submission.input);
+            // The live version can refuse the input of a request that an earlier version accepted.
+            const [received] = yield* findReceived(submission.requestId).pipe(
+              Effect.orDie,
+            );
+            if (received) return { run: received, created: false };
 
-            return yield* save(submission, workflow, workKey).pipe(
+            const { version, code } = yield* bundles.live(submission.workflow);
+            const work = yield* workOf(code, submission.input).pipe(
+              Effect.provide(services),
+            );
+
+            return yield* save(submission, version, work).pipe(
               sql.withTransaction,
               Effect.orDie,
             );

@@ -26,6 +26,7 @@ A typical workflow prepares a checkout, asks a worker agent, runs the checks and
 | --- | --- |
 | Sandbox spike | First, because the result can change the design. See [Sandbox](#sandbox). |
 | Remove `kind` and the rules | A submission names its workflow. |
+| Workflow repositories and saved bundles | Workflows live in their own repositories. A deploy makes a version live, and each run continues on the code that it started with. |
 | Run events | The start and end of each step, agent turns, tool calls, cost, logs and errors, in one table. A client asks the API for the events after a number. |
 | Telemetry | Time, tokens, CPU, memory and disk of each step. See [Telemetry](#telemetry). |
 | Live board and history | Shows runs in progress, the current step or tool and its duration, turns, cost, past runs and their conversations. |
@@ -62,12 +63,9 @@ Result: agents can see and control what Segno does, and Segno is safe to leave r
 | Tokens with roles | An agent token cannot approve, and can start only the workflows that the user allows for agents. See [Approvals](#approvals). |
 | Ask the user | `approve` in the CLI, a list of waiting questions, and answers that contain text. |
 | Schedules | Create, list and delete them through the API, the CLI and MCP. |
-| Saved bundles | Each run continues on the code that it started with. |
 | Cost limit | Includes the cost of decision models. |
 | Finalizers after five crashes | They do not run today. |
 | Cleanup of old runs and bundles | Emails create many small runs. |
-
-Until saved bundles exist, finish or cancel all runs of a workflow before its code changes.
 
 ## Stage 4: agents write workflows
 

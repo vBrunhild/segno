@@ -1,36 +1,66 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { Effect, Layer, Redacted, References } from "effect";
+import {
+  ConfigProvider,
+  Effect,
+  Layer,
+  Option,
+  Redacted,
+  References,
+  Schedule,
+} from "effect";
 import { HttpClient } from "effect/http";
 import { SqlClient } from "effect/sql";
 import { createHash } from "node:crypto";
-import { CostLimit, WorkflowName } from "../api.ts";
-import { makeRegistry } from "../registry.ts";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  CostLimit,
+  RequestId,
+  type Run,
+  type RunId,
+  WorkflowName,
+} from "../api.ts";
+import { buildWorkflow } from "../build-workflow.ts";
 import { testBundle } from "../testing/bundles.ts";
 import { connect } from "../testing/client.ts";
 import { startPostgres } from "../testing/postgres.ts";
+import { processWorkersLayer } from "./process-workers.ts";
 import { apiLayer } from "./server.ts";
 
 const TOKEN = "a-token-for-the-tests";
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
+let home: string;
 beforeAll(async () => {
   postgres = await startPostgres();
+  home = await mkdtemp(join(tmpdir(), "segno-bundles-"));
 });
-afterAll(() => postgres.stop());
+afterAll(async () => {
+  await postgres.stop();
+  await rm(home, { recursive: true, force: true });
+});
 
 async function withServer<A, E>(
   body: Effect.Effect<A, E, HttpClient.HttpClient | SqlClient.SqlClient>,
 ): Promise<A> {
   const { url } = await postgres.createDatabase();
-  const layer = apiLayer({
-    registry: makeRegistry([]),
-    token: Redacted.make(TOKEN),
-    defaultCostLimit: CostLimit.make(5),
+  const databaseUrl = Redacted.make(url);
+  const layer = processWorkersLayer({
+    databaseUrl,
+    vms: { socket: "/nonexistent", images: {} },
+    models: { radiusApiKey: Option.none() },
   }).pipe(
+    Layer.provideMerge(
+      apiLayer({
+        token: Redacted.make(TOKEN),
+        defaultCostLimit: CostLimit.make(5),
+      }),
+    ),
     Layer.provide(BunServices.layer),
-    Layer.provideMerge(PgClient.layer({ url: Redacted.make(url) })),
+    Layer.provideMerge(PgClient.layer({ url: databaseUrl })),
     Layer.provideMerge(BunHttpServer.layerTest),
     Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, "None")),
   );
@@ -127,3 +157,115 @@ test("a deploy without the right token is rejected", () =>
       expect(list._tag).toBe("Unauthorized");
     }),
   ));
+
+const RELEASE = WorkflowName.make("mine/Release");
+
+const writeRelease = (answer: string) =>
+  Effect.promise(() =>
+    Bun.write(
+      join(home, "segno/repositories/mine/workflows/Release/main.ts"),
+      `
+        import { Effect, Schema } from "effect";
+        import { defineWorkflow, waitForApproval } from "segno";
+
+        export default defineWorkflow({
+          name: "Release",
+          description: "Waits, then answers",
+          input: Schema.Struct({ id: Schema.String }),
+          output: Schema.String,
+          sameWork: ({ id }) => id,
+          run: () => waitForApproval("release").pipe(Effect.as(${JSON.stringify(answer)})),
+        });
+      `,
+    ),
+  );
+
+/** Does what `segno deploy` does. */
+const deployRelease = Effect.gen(function* () {
+  const client = yield* connect(TOKEN);
+  const { code } = yield* buildWorkflow(RELEASE).pipe(
+    Effect.provide(
+      BunServices.layer.pipe(
+        Layer.merge(
+          ConfigProvider.layerAdd(
+            ConfigProvider.fromUnknown({ XDG_DATA_HOME: home }),
+            { asPrimary: true },
+          ),
+        ),
+      ),
+    ),
+  );
+
+  return yield* client.workflows.deploy({ payload: { code } });
+});
+
+const submitRelease = Effect.gen(function* () {
+  const client = yield* connect(TOKEN);
+  const { run } = yield* client.runs.submit({
+    payload: {
+      requestId: RequestId.make(crypto.randomUUID()),
+      workflow: RELEASE,
+      source: "test",
+      input: { id: crypto.randomUUID() },
+      again: false,
+    },
+  });
+
+  return run.id;
+});
+
+const waitFor = Effect.fn("waitFor")(function* (
+  id: RunId,
+  status: Run["status"],
+) {
+  const client = yield* connect(TOKEN);
+
+  return yield* client.runs.get({ params: { id } }).pipe(
+    Effect.repeat({
+      until: (run) => run.status === status,
+      schedule: Schedule.spaced("20 millis"),
+    }),
+    Effect.timeout("20 seconds"),
+  );
+});
+
+const resultAfterApproval = Effect.fn("resultAfterApproval")(function* (
+  id: RunId,
+) {
+  const client = yield* connect(TOKEN);
+  yield* waitFor(id, "suspended");
+  yield* client.runs.approve({
+    params: { id },
+    payload: { approval: "release" },
+  });
+
+  return (yield* waitFor(id, "succeeded")).result;
+});
+
+test(
+  "a run keeps its code, and only a deploy changes the code of new runs",
+  () =>
+    withServer(
+      Effect.gen(function* () {
+        yield* writeRelease("old");
+        expect(yield* Effect.flip(submitRelease)).toMatchObject({
+          _tag: "UnknownWorkflow",
+          workflow: RELEASE,
+        });
+
+        yield* deployRelease;
+        const waiting = yield* submitRelease;
+        yield* waitFor(waiting, "suspended");
+
+        yield* writeRelease("new");
+        const beforeDeploy = yield* submitRelease;
+        yield* deployRelease;
+        const afterDeploy = yield* submitRelease;
+
+        expect(yield* resultAfterApproval(waiting)).toBe("old");
+        expect(yield* resultAfterApproval(beforeDeploy)).toBe("old");
+        expect(yield* resultAfterApproval(afterDeploy)).toBe("new");
+      }),
+    ),
+  60_000,
+);

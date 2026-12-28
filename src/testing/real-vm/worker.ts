@@ -1,4 +1,4 @@
-import { runProcessWorker } from "../../process-worker.ts";
+import { runBundle } from "../../bundle-program.ts";
 import { SurviveStops } from "./workflow.ts";
 
-runProcessWorker([SurviveStops]);
+runBundle(SurviveStops, { repository: "tests" });

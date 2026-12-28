@@ -33,7 +33,6 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 | Source | Where tasks come from. The first sources are the CLI and Gmail. |
 | Task | One request for work. It names a workflow and has a typed input. |
 | Workflow | A named, versioned TypeScript program with typed input, output and errors. |
-| Registry | The list of workflows that a task can name. |
 | Run | One execution of a workflow for one task. |
 | Step | One unit of work in a run. Segno saves its result. |
 | Agent | A model with instructions and tools that answers one request from a workflow. |
@@ -42,14 +41,15 @@ Segno makes the flow a TypeScript program. You (or an agent) write a workflow as
 | Scratch directory | An empty directory without version control. |
 | Resource | Something that a run holds and that must be cleaned up, such as a checkout. |
 | Bundle | One JavaScript file with a workflow and everything that it imports. |
+| Live version | The bundle of a workflow that a new run uses. |
 | Server | The long-lived process that accepts tasks and starts workers. |
 | Process worker | A separate process that works on one run. It is not a thread. This document also calls it a worker. In code, the name is always `ProcessWorker`. |
 
 ## Main flow
 
 1. A source sends a task to the server, for example the CLI or the Gmail source.
-2. The task names its workflow. If the workflow does not exist, Segno rejects the task and shows the reason.
-3. Segno validates the task input against the input schema of the workflow.
+2. The task names its workflow. If the workflow has no live version, Segno rejects the task and shows the reason.
+3. Segno starts the live bundle, which validates the task input against the input schema of the workflow.
 4. Segno saves a new run with the workflow name, the workflow version and the input.
 5. When a place is free, the server starts a worker with the bundle of the run.
 6. The worker runs the steps and the agents. It saves the result of each step.
@@ -114,7 +114,7 @@ export default defineWorkflow({
 
 A workflow does not need a directory. For example, a workflow can read a calendar and send a summary by email.
 
-Each workflow in the registry has a name, a version, a description and an input schema. People and agents choose a workflow by its description.
+Each workflow has a name, a version, a description and an input schema. People and agents choose a workflow by its description.
 
 ### Rules for workflow authors
 
@@ -164,7 +164,9 @@ A new version goes live only with a deploy. The client builds the bundle and sen
 
 The bundle contains the workflow, the service implementations, the agent prompts and tools, Effect and all other packages. Segno saves it in the database under its hash. A new run uses the current version. An unfinished run continues on its saved version.
 
-Segno also saves the version of Bun that built the bundle. If a worker runs the bundle with another version of Bun, the run shows both versions. The run still continues.
+The bundle also contains the version of Bun that built it. If a worker runs the bundle with another version of Bun, the run shows a warning with both versions. The run still continues.
+
+Before each start of a worker, the server compares the hash of the saved code with the version of the run. If the code is missing or damaged, the run fails and shows this reason.
 
 These parts are not in the bundle:
 
@@ -499,7 +501,7 @@ The server and the workers are separate processes on one machine. They share one
 | Part | Responsibility |
 | --- | --- |
 | CLI | Sends commands to the server and shows runs |
-| Server | Accepts tasks and approvals, watches sources, builds bundles, starts workers, starts cleanup |
+| Server | Accepts tasks and approvals, watches sources, saves bundles, starts workers, starts cleanup |
 | Worker | Runs one bundle: the workflow, its services, its agents and Effect |
 | Postgres | Holds tasks, the queue, runs, messages, resource records, bundles, step results and prices |
 
@@ -523,7 +525,17 @@ The server and the workers communicate through tables. `LISTEN/NOTIFY` only wake
 
 Each message has an ID, and the receiver ignores an ID that it already handled. The server saves an approval before it starts a worker, so a crash cannot lose the approval.
 
-These tables are the contract between the server and all saved bundles. Change them only in a compatible way.
+A bundle contains the code of its worker, so an old bundle must work with a new server. These parts are the contract between them:
+
+- **Columns of `runs`:** `id`, `workflow`, `input`, `status`, `result`, `failure`, `ended_at`, `cancel_requested`, `cost_limit` and `event_count`.
+- **Other tables:** `approvals`, `run_events`, `model_requests`, `cost_limit_checks`, `virtual_machines`, `runs_v1_messages` and `runs_v1_replies`.
+- **Lock:** the advisory lock `segno/run/<id>`.
+- **Signals:** `approval/<name>` and `cost-limit/<check>`.
+- **Environment variables:** `SEGNO_RUN_ID`, `SEGNO_DATABASE_URL`, `SEGNO_VMD_SOCKET`, `SEGNO_VM_IMAGES`, `SEGNO_RADIUS_API_KEY`, `PATH` and `HOME`.
+- **Modes, the first argument of the program:** `describe`, `work-key` and `run`. The first two write their answer as JSON on the last line of stdout. `work-key` reads the input as JSON from stdin.
+- **Exit codes of `run`:** 0 if the run ended or waits, 3 if another worker has the run. Each other code is a crash.
+
+A change can only add to the contract. A new column needs a default value, because an old bundle does not write it. A new variable or a new mode must be optional. Never remove, rename or change the meaning of a part that a saved bundle uses.
 
 ### Run data
 
