@@ -42,7 +42,7 @@ def ended_run(run: str) -> dict:
 
 
 def as_owner(command: str) -> str:
-    return f"su --login segno --command {shlex.quote(command)}"
+    return f"su --login ada --command {shlex.quote(command)}"
 
 
 def segno(command: str) -> str:
@@ -79,7 +79,7 @@ other_image = import_image("/var/lib/other-image")
 
 with subtest("the real service answers like the fake one"):
     machine.succeed(
-        "runuser -u segno -- bun --no-install "
+        "runuser -u ada -- bun --no-install "
         f"/etc/segno/check-service.js {image} {other_image}",
         timeout=300,
     )
@@ -87,17 +87,17 @@ with subtest("the real service answers like the fake one"):
 with subtest("a run keeps its files when its worker or its VM stops"):
     images = json.dumps({"test": image})
     machine.succeed(f"cat > /run/segno-images <<'EOF'\nSEGNO_VM_IMAGES='{images}'\nEOF")
-    machine.succeed("systemctl start segno.service")
+    machine.succeed("systemctl --user --machine ada@ start segno.service")
     # The port opens before the API is ready. Until then, the answer is 503.
     machine.wait_until_succeeds(f"curl --silent --fail -H '{AUTHORIZATION}' {API}/", timeout=60)
 
     deploy("/etc/segno/worker.js")
-    run_id = submit("tests/SurviveStops", {"log": "/home/segno/log"})
+    run_id = submit("tests/SurviveStops", {"log": "/home/ada/log"})
     run = ended_run(run_id)
 
     assert run["status"] == "succeeded", run
     assert run["result"] == {"afterWorkerStop": "saved\n", "afterVmStop": "saved\n"}, run
-    machine.succeed("test $(wc -l < /home/segno/log) = 2")
+    machine.succeed("test $(wc -l < /home/ada/log) = 2")
 
 with subtest("an ended run leaves no VM"):
     machine.wait_until_fails("pgrep -x firecracker", timeout=30)
@@ -108,11 +108,14 @@ with subtest("the server deletes the disks of a run that succeeded"):
     # The disks of the first subtest belong to no run. They show that the path is right.
     machine.succeed(f"test -e {disks}/contract")
 
+with subtest("the database has no port"):
+    machine.fail("ss --listening --tcp --numeric | grep 5432")
+
 with subtest("the installed server has the board"):
     machine.succeed(f"curl --silent --fail {SERVER}/board.js > /dev/null")
 
 with subtest("the owner checks, deploys and runs a workflow from the terminal"):
-    directory = "/home/segno/.local/share/segno/repositories/examples/workflows/Hello"
+    directory = "/home/ada/.local/share/segno/repositories/examples/workflows/Hello"
     machine.succeed(
         as_owner(f"mkdir -p {directory} project && echo SEGNO_URL=http://127.0.0.1:1 > project/.env"),
         f"cat > {directory}/main.ts <<'EOF'\n{WORKFLOW}\nEOF",

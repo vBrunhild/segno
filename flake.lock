@@ -106,18 +106,17 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1798050144,
-        "narHash": "sha256-f46qiE7YRGeZo7bfO/smRsRr9DIlKD1A+yUOzJvPBow=",
-        "ref": "HEAD",
-        "rev": "b515deb60b88a77429da41951c7665b76d70a361",
-        "revCount": 31,
-        "type": "git",
-        "url": "file:///home/brunhild/repositories/segno-vmd"
+        "lastModified": 1798394410,
+        "narHash": "sha256-0evG1/BqiEHYHtZhVogTX73iyIJ/U89BHJFjORjOYk0=",
+        "owner": "vBrunhild",
+        "repo": "segno-vmd",
+        "rev": "8d1da27e6864afbda711ce3dc5b30c819f2ff92e",
+        "type": "github"
       },
       "original": {
-        "ref": "HEAD",
-        "type": "git",
-        "url": "file:///home/brunhild/repositories/segno-vmd"
+        "owner": "vBrunhild",
+        "repo": "segno-vmd",
+        "type": "github"
       }
     }
   },

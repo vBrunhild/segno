@@ -74,6 +74,19 @@ test("a second setup changes only the answers with text", async () => {
   expect(await readSaved()).toEqual({ ...first, key: "second-radius-key" });
 });
 
+test("setup does not ask for a database that the environment has", async () => {
+  const { exitCode, output } = await runInKeyringSession([...SEGNO, "setup"], {
+    home,
+    keyring: "unlocked",
+    answers: [{ prompt: "API key of Radius", text: KEY }],
+    env: { SEGNO_DATABASE_URL: DATABASE },
+  });
+
+  expect(exitCode).toBe(0);
+  expect(output).not.toContain("Address of the database");
+  expect(await readSaved()).toMatchObject({ database: null, key: KEY });
+});
+
 test("a locked keyring stops the setup and keeps its token", async () => {
   await setup(DATABASE, KEY);
   const first = await readSaved();

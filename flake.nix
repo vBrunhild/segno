@@ -4,7 +4,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     segno-vmd = {
-      url = "git+file:///home/brunhild/repositories/segno-vmd?ref=HEAD";
+      url = "github:vBrunhild/segno-vmd";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -48,9 +48,21 @@
       default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix {};
     });
 
+    nixosModules.default = {
+      lib,
+      pkgs,
+      ...
+    }: {
+      imports = [
+        segno-vmd.nixosModules.default
+        ./nix/module.nix
+      ];
+
+      services.segno.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+    };
+
     checks.x86_64-linux.vm = import ./nix/test {
-      inherit segno-vmd;
-      segno = self.packages.x86_64-linux.default;
+      segno = self.nixosModules.default;
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
     };
   };

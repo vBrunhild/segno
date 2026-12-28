@@ -27,9 +27,10 @@ export async function runInKeyringSession(
     readonly home: string;
     readonly keyring: keyof typeof START_KEYRING;
     readonly answers?: ReadonlyArray<Answer>;
+    readonly env?: Record<string, string>;
   },
 ) {
-  const { home, keyring, answers = [] } = options;
+  const { home, keyring, answers = [], env = {} } = options;
   const runtime = join(home, "runtime");
   await mkdir(runtime, { recursive: true, mode: 0o700 });
 
@@ -55,6 +56,7 @@ export async function runInKeyringSession(
         LD_LIBRARY_PATH: process.env["LD_LIBRARY_PATH"],
         HOME: home,
         XDG_RUNTIME_DIR: runtime,
+        ...env,
       },
       terminal: {
         cols: 200,

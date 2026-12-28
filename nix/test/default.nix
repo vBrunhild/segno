@@ -1,7 +1,6 @@
-# Segno with the real segno-vmd: a server, its workers and their VMs.
+# The NixOS module of Segno: a server, its workers, the database and real VMs.
 {
   pkgs,
-  segno-vmd,
   segno,
 }: let
   programs = pkgs.callPackage ./programs.nix {};
@@ -9,12 +8,8 @@ in
   pkgs.testers.runNixOSTest {
     name = "segno";
 
-    nodes.machine = {
-      lib,
-      pkgs,
-      ...
-    }: {
-      imports = [segno-vmd.nixosModules.default];
+    nodes.machine = {pkgs, ...}: {
+      imports = [segno];
 
       virtualisation = {
         memorySize = 4096;
@@ -22,9 +17,12 @@ in
         diskSize = 6144;
       };
 
-      users.users.segno.isNormalUser = true;
+      # The name is not "segno", because the role of the database has that name.
+      users.users.ada = {
+        isNormalUser = true;
+        linger = true;
+      };
       environment.systemPackages = [
-        segno
         pkgs.bun
         pkgs.curl
         pkgs.dbus
@@ -37,40 +35,20 @@ in
         "dbus-session.conf".source = "${pkgs.dbus}/share/dbus-1/session.conf";
       };
 
-      services.segno-vmd = {
+      services.segno = {
         enable = true;
-        user = "segno";
+        user = "ada";
+      };
+      services.segno-vmd = {
         maxVms = 2;
         maxMemoryMib = 1024;
         maxCpus = 1;
       };
 
-      services.postgresql = {
-        enable = true;
-        ensureDatabases = ["segno"];
-        ensureUsers = [
-          {
-            name = "segno";
-            ensureDBOwnership = true;
-          }
-        ];
-        authentication = lib.mkForce ''
-          local all all trust
-          host all all 127.0.0.1/32 trust
-        '';
-      };
-
       # The test starts it after the import, because the settings need the image ID.
-      systemd.services.segno = {
-        environment = {
-          SEGNO_TOKEN = "a-token-for-the-tests";
-          SEGNO_DATABASE_URL = "postgres://segno@127.0.0.1/segno";
-        };
-        serviceConfig = {
-          User = "segno";
-          EnvironmentFile = "/run/segno-images";
-          ExecStart = "${segno}/bin/segno serve";
-        };
+      systemd.user.services.segno = {
+        environment.SEGNO_TOKEN = "a-token-for-the-tests";
+        serviceConfig.EnvironmentFile = "/run/segno-images";
       };
     };
 

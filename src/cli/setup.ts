@@ -1,4 +1,4 @@
-import { Console, Effect, Option, Redacted } from "effect";
+import { ConfigProvider, Console, Effect, Option, Redacted } from "effect";
 import { Prompt } from "effect/cli";
 import { readSecret, saveSecret, unlockKeyring } from "./keyring.ts";
 
@@ -8,6 +8,10 @@ const makeToken = () =>
   Redacted.make(crypto.getRandomValues(new Uint8Array(32)).toHex());
 
 const setDatabase = Effect.fn("setDatabase")(function* () {
+  // The NixOS module sets the address, and the environment has priority.
+  const fixed = yield* ConfigProvider.fromEnv().load(["SEGNO_DATABASE_URL"]);
+  if (fixed !== undefined) return;
+
   const saved = yield* readSecret("SEGNO_DATABASE_URL");
   const isSaved = Option.isSome(saved);
 
