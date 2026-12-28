@@ -15,13 +15,18 @@ const dataHome = Config.String("XDG_DATA_HOME").pipe(
   ),
 );
 
+/** It contains the workflow repositories. */
+export const segnoDirectory = dataHome.pipe(
+  Config.map((directory) => `${directory}/segno`),
+);
+
 const decodeName = Schema.decodeUnknownOption(WorkflowName);
 
 /** Accepts a name without its repository if only one repository has the workflow. */
 const findWorkflow = Effect.fn("findWorkflow")(function* (name: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const repositories = path.join(yield* dataHome, "segno", "repositories");
+  const repositories = path.join(yield* segnoDirectory, "repositories");
 
   const directoryOf = (fullName: WorkflowName) => {
     const [repository = "", workflow = ""] = fullName.split("/");
@@ -55,7 +60,7 @@ const findWorkflow = Effect.fn("findWorkflow")(function* (name: string) {
       reason: `Several workflows are named "${name}": ${found.toSorted().join(", ")}`,
     });
 
-  return { fullName, directory: directoryOf(fullName) };
+  return { fullName, main: path.join(directoryOf(fullName), "main.ts") };
 });
 
 /** The directory with `src` and `node_modules`. */
@@ -148,11 +153,10 @@ const bundle = Effect.fn("bundle")(function* (
 export const buildWorkflow = Effect.fn("buildWorkflow")(function* (
   name: string,
 ) {
-  const path = yield* Path.Path;
-  const { fullName, directory } = yield* findWorkflow(name);
+  const { fullName, main } = yield* findWorkflow(name);
   const [repository = ""] = fullName.split("/");
 
-  const code = yield* bundle(path.join(directory, "main.ts"), repository);
+  const code = yield* bundle(main, repository);
 
   const described = yield* describeBundle(code);
   if (described.name !== fullName)
@@ -160,5 +164,5 @@ export const buildWorkflow = Effect.fn("buildWorkflow")(function* (
       reason: `The directory is for "${fullName}", but defineWorkflow has the name of "${described.name}"`,
     });
 
-  return { ...described, code };
+  return { ...described, code, main };
 });

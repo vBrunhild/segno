@@ -162,6 +162,10 @@ The full name of a workflow is `my-workflows/MigratePage`. The first part is the
 
 Segno builds each workflow into one file, the bundle, with `Bun.build` and removes comments and whitespace. Imports of `segno` and Effect go to the packages of Segno, so a program never has two copies of Effect. The version is the SHA-256 hash of the bundle. A change of format, comments or types does not change the version. A change of logic does, also in imported code. The same source usually gives the same hash, but Bun does not guarantee it. Another hash only means one more saved bundle.
 
+`segno check` builds a workflow and then checks its types with `bun check`. It starts no run. It always uses the types of the installed Segno and ignores a `tsconfig.json` of the repository, so a repository needs no copy of `segno` or Effect.
+
+For the types, Segno writes `~/.local/share/segno/tsconfig.json` again at each check. An editor finds this file if you open the repository through `repositories/`. If the repository has its own `tsconfig.json`, or you open it at another path, add `"extends": "<home>/.local/share/segno/tsconfig.json"` to the file of the repository.
+
 A new version goes live only with a deploy. The client builds the bundle and sends it to the server, because the server can run on another machine. The server starts the bundle once to read its name, saves it and makes it live. If the directory of a workflow is removed or renamed, the live version stays.
 
 The bundle contains the workflow, the service implementations, the agent prompts and tools, Effect and all other packages. Segno saves it in the database under its hash. A new run uses the current version. An unfinished run continues on its saved version.
