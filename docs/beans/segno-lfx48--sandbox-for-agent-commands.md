@@ -28,7 +28,7 @@ Spikes:
 To build:
 
 - [ ] The VM is a resource with acquire, release and cleanup after a crash
-- [ ] An agent with `bash` does not compile or start without a VM
+- [x] An agent with `bash` does not compile without a VM
 - [x] Replace the root test shell with a guest program that has narrow tools
 - [ ] Limit memory, processes, disk and time, each with a test
 - [ ] Rules for hosts, IP ranges and ports, off by default

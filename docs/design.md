@@ -375,7 +375,23 @@ One case does not work yet: if the workflow starts `ask` with `Effect.forkChild`
 
 ### `bash`
 
-An agent with a checkout gets the tool `bash`. An agent without a checkout has only the tools of its definition. The first version has no file tools, so the agent reads and changes files with commands.
+An agent gets `bash` if its definition lists the tool `Agent.Bash`. The first version has no file tools, so the agent reads and changes files with commands.
+
+`Agent.Bash` needs the service `Agent.Checkout`, which is a VM and a directory in it. If the workflow does not provide it, the workflow does not compile:
+
+```ts
+const coder = Agent.make("coder", { tools: [Agent.Bash], ... });
+
+const vm = yield* vms.start({ name: "coder", image: "web-app" });
+const conversation = yield* coder
+  .start({ model })
+  .pipe(Effect.provideService(Agent.Checkout, { vm, directory: "/app" }));
+```
+
+Provide the checkout at each `start`, not around several agents. Otherwise two agents can share a VM by mistake.
+
+The types protect against a mistake, not against hostile code. The code of a workflow and the handlers of its own tools run in the worker, outside the VM.
+
 
 - The command always runs in the VM of the checkout, see [Virtual machines](#virtual-machines).
 - Each command starts in the directory of the checkout. A `cd` or a variable does not stay for the next command.

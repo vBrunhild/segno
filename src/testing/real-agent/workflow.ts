@@ -23,7 +23,7 @@ const PROOF = [
 const programmer = Agent.make("programmer", {
   instructions:
     "You repair and extend small bash scripts. Run a script to test it before you answer.",
-  tools: [],
+  tools: [Agent.Bash],
   output: Schema.Struct({ summary: Schema.String }),
   maxTurns: 12,
 });
@@ -66,10 +66,11 @@ export const RepairScript = defineWorkflow({
           .pipe(Effect.andThen(vm.guest.sync()), Effect.orDie),
       });
 
-      const conversation = yield* programmer.start({
-        model,
-        checkout: { vm, directory: "/data" },
-      });
+      const conversation = yield* programmer
+        .start({ model })
+        .pipe(
+          Effect.provideService(Agent.Checkout, { vm, directory: "/data" }),
+        );
 
       const repaired = yield* conversation.ask({
         name: "repair",

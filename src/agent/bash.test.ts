@@ -1,7 +1,7 @@
 import { BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
 import { Effect, Fiber, Layer, Schema } from "effect";
-import type { Prompt } from "effect/ai";
+import { type Prompt, Tool } from "effect/ai";
 import { RpcClientError } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
@@ -17,18 +17,19 @@ import { startFakeVmd } from "../testing/vmd.ts";
 import type { CommandResult } from "../vm/guest.ts";
 import { startVm, type Vm } from "../vm/vm.ts";
 import { ImageId, VmId } from "../vm/vmd.ts";
+import { defineWorkflow } from "../workflow.ts";
 import * as Agent from "./agent.ts";
-import type { Checkout } from "./bash.ts";
 import { fakeReply, makeFakeModels } from "./fake-models.ts";
 
 const NOTE = "The VM restarted. Programs that ran in the background are gone.";
 
-const coder = Agent.make("coder", {
+const definition = {
   instructions: "Run the commands.",
-  tools: [],
   output: Schema.Struct({}),
   maxTurns: 10,
-});
+};
+const coder = Agent.make("coder", { ...definition, tools: [Agent.Bash] });
+const writer = Agent.make("writer", { ...definition, tools: [] });
 
 const Run = Workflow.make("Run", {
   payload: { id: Schema.String },
@@ -58,17 +59,17 @@ const modelsThatRun = (commands: ReadonlyArray<Params>) => {
 
 const work = (
   models: ReturnType<typeof makeFakeModels>,
-  checkout: Checkout | undefined,
+  checkout: Agent.Checkout["Service"],
   stop: Effect.Effect<never>,
+  agent: typeof coder | typeof writer = coder,
 ) =>
   Run.execute({ id: "run-1" }).pipe(
     Effect.provide(
       Run.toLayer(() =>
         Effect.gen(function* () {
-          const conversation = yield* coder.start({
-            model: "model-a",
-            ...(checkout === undefined ? {} : { checkout }),
-          });
+          const conversation = yield* agent
+            .start({ model: "model-a" })
+            .pipe(Effect.provideService(Agent.Checkout, checkout));
           yield* conversation.ask({ name: "work", prompt: "Begin." });
         }).pipe(Effect.orDie),
       ).pipe(
@@ -186,21 +187,62 @@ const runInFake = async (
   return resultsOf(models);
 };
 
-test("only an agent with a checkout has bash", async () => {
-  const toolsWith = async (checkout?: Checkout) => {
-    const models = modelsThatRun([]);
-    await Effect.runPromise(work(models, checkout, unexpectedStop));
+test("only an agent with the tool Bash can run a command", async () => {
+  const vm = fakeVm({ restarted: true });
+  const models = modelsThatRun([{ command: "make" }]);
 
-    return [...models.requests[0]!.tools].sort();
+  await Effect.runPromise(work(models, vm.checkout, unexpectedStop, writer));
+
+  expect(models.requests[0]!.tools).not.toContain("bash");
+  expect(resultsOf(models)).toMatchObject([{ isFailure: true }]);
+  expect(JSON.stringify(resultsOf(models))).not.toContain(NOTE);
+  expect(vm.requests).toEqual([]);
+});
+
+test("a workflow does not compile if its agent has Bash but no checkout", () => {
+  const workflow = {
+    name: "Work",
+    description: "Runs commands",
+    input: Schema.Struct({}),
+    output: Schema.Struct({}),
+    errors: Agent.AskError,
+    sameWork: () => "work",
   };
+  const begin = { name: "work", prompt: "Begin." };
+  const { checkout } = fakeVm();
 
-  expect(await toolsWith()).toEqual(["answer", "compress", "restore"]);
-  expect(await toolsWith(fakeVm().checkout)).toEqual([
-    "answer",
-    "bash",
-    "compress",
-    "restore",
-  ]);
+  defineWorkflow({
+    ...workflow,
+    run: () =>
+      writer
+        .start({ model: "model-a" })
+        .pipe(Effect.flatMap(({ ask }) => ask(begin))),
+  });
+
+  defineWorkflow({
+    ...workflow,
+    run: () =>
+      coder.start({ model: "model-a" }).pipe(
+        Effect.provideService(Agent.Checkout, checkout),
+        Effect.flatMap(({ ask }) => ask(begin)),
+      ),
+  });
+
+  const withoutCheckout = coder
+    .start({ model: "model-a" })
+    .pipe(Effect.flatMap(({ ask }) => ask(begin)));
+
+  // @ts-expect-error Nothing provides the checkout.
+  // @effect-diagnostics-next-line missingEffectContext:off
+  defineWorkflow({ ...workflow, run: () => withoutCheckout });
+});
+
+test("an agent cannot have another tool with the name bash", () => {
+  const other = Tool.make("bash", { success: Schema.String });
+
+  expect(() => Agent.make("coder", { ...definition, tools: [other] })).toThrow(
+    "reserves",
+  );
 });
 
 describe("with the real guest program", () => {

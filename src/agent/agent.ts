@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
 import { RunEvents } from "../run-events.ts";
 import { claimName } from "../used-names.ts";
-import { BASH, bashFor, type Checkout, withRestartNote } from "./bash.ts";
+import { Bash, bashLayer, withRestartNote } from "./bash.ts";
 import { compactionTools, makeTranscript } from "./compaction.ts";
 import {
   type ConversationOptions,
@@ -25,6 +25,8 @@ import {
   type Thinking,
 } from "./models.ts";
 import { limitChangedSignal, RunBudget } from "./run-budget.ts";
+
+export { Bash, Checkout } from "./bash.ts";
 
 export class TooManyTurns extends Schema.TaggedError<
   TooManyTurns,
@@ -71,7 +73,7 @@ export const AskError = Schema.Union([
 export type AskError = typeof AskError.Type;
 
 const ANSWER = "answer";
-const RESERVED_NAMES = [ANSWER, BASH, ...Object.keys(compactionTools)];
+const RESERVED_NAMES = [ANSWER, Bash.name, ...Object.keys(compactionTools)];
 
 const REPLY_LIMIT = Duration.minutes(10);
 /** Before the second send and each later one. */
@@ -134,14 +136,12 @@ interface AgentTools {
   >;
 }
 
-const withBash = (own: AgentTools, bash: AgentTools): AgentTools => ({
-  tools: { ...own.tools, ...bash.tools },
-  handle: (name, params, callId) =>
-    (name === BASH ? bash : own).handle(name, params, callId),
-});
-
+/** Segno has the handler of `Bash`. The workflow provides its `Checkout`. */
 type ToolServices<Tools extends ReadonlyArray<Tool.Any>> =
-  | Tool.HandlersFor<Toolkit.ToolsByName<Tools>>
+  | Exclude<
+      Tool.HandlersFor<Toolkit.ToolsByName<Tools>>,
+      Tool.HandlersFor<Toolkit.ToolsByName<[typeof Bash]>>
+    >
   | Tool.HandlerServices<Tools[number]>;
 
 type StepServices =
@@ -340,7 +340,6 @@ const runTool = Effect.fn("Agent.runTool")(function* (
   index: number,
   call: Prompt.ToolCallPart,
   toolkit: AgentTools,
-  checkout: Checkout | undefined,
 ) {
   const step = `${stepOf(turn)}/tool/${index}`;
   const tool = findTool(toolkit, call.name);
@@ -380,10 +379,9 @@ const runTool = Effect.fn("Agent.runTool")(function* (
       const { isFailure, result } = yield* output;
       yield* events.record({ _tag: "ToolEnded", ...event, isFailure });
 
-      if (checkout === undefined || call.name !== BASH)
-        return { isFailure, result };
+      if (tool?.name !== Bash.name) return { isFailure, result };
 
-      return { isFailure, result: yield* withRestartNote(checkout.vm, result) };
+      return { isFailure, result: yield* withRestartNote(result) };
     }),
   }).pipe(Effect.uninterruptible);
 });
@@ -397,7 +395,6 @@ const runTools = Effect.fn("Agent.runTools")(function* (
   turn: Turn,
   calls: ReadonlyArray<Prompt.ToolCallPart>,
   toolkit: AgentTools,
-  checkout: Checkout | undefined,
 ) {
   const toRun = calls
     .map((call, index) => ({ call, index }))
@@ -409,7 +406,7 @@ const runTools = Effect.fn("Agent.runTools")(function* (
   const outputs = yield* Effect.forEach(
     toRun,
     ({ call, index }) =>
-      runTool(turn, index, call, toolkit, checkout).pipe(
+      runTool(turn, index, call, toolkit).pipe(
         Effect.map((output) => [index, output] as const),
       ),
     { concurrency: canRunInParallel ? "unbounded" : 1 },
@@ -432,7 +429,10 @@ const toolCallsOf = (reply: Prompt.Prompt) =>
   );
 
 function checkTools(tools: ReadonlyArray<Tool.Any>) {
-  for (const { name, needsApproval } of tools) {
+  for (const tool of tools) {
+    if (tool === Bash) continue;
+
+    const { name, needsApproval } = tool;
     if (RESERVED_NAMES.includes(name))
       throw new Error(`Segno reserves the tool name "${name}"`);
     if (needsApproval !== undefined && needsApproval !== false)
@@ -470,31 +470,19 @@ export function make<
     readonly model: string;
     readonly thinking?: Thinking;
     readonly promptCache?: PromptCache;
-    /** With it, the agent also has the tool `bash`. */
-    readonly checkout?: Checkout;
   }): Effect.fn.Return<
     Conversation<Answer["Type"]>,
     never,
     Models | RunBudget | RunEvents | ProcessWorker | ToolServices<Tools>
   > {
-    const {
-      model,
-      thinking = "medium",
-      promptCache = "short",
-      checkout,
-    } = options;
+    const { model, thinking = "medium", promptCache = "short" } = options;
     const services = yield* Effect.context<
       Models | RunBudget | RunEvents | ProcessWorker | ToolServices<Tools>
     >();
 
-    const ownTools = (yield* Toolkit.make(...tools)) as unknown as AgentTools;
-    const toolkit =
-      checkout === undefined
-        ? ownTools
-        : withBash(
-            ownTools,
-            (yield* bashFor(checkout)) as unknown as AgentTools,
-          );
+    const toolkit = (yield* Toolkit.make(...tools).pipe(
+      Effect.provide(bashLayer),
+    )) as unknown as AgentTools;
     const offered: Toolkit.WithHandler<{}> = {
       tools: { ...toolkit.tools, ...compactionTools, [ANSWER]: answerTool },
       handle: () => Effect.die(new Error("A request must not run a tool")),
@@ -586,7 +574,7 @@ export function make<
           continue;
         }
 
-        const outputs = yield* runTools(turn, calls, toolkit, checkout);
+        const outputs = yield* runTools(turn, calls, toolkit);
         // Without a `yield*` until the turn is added, no interrupt leaves a fold without its summary.
         const results = calls.map((call, index) =>
           toolResult(call, outputs.get(index) ?? outputForSegno(call)),

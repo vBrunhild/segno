@@ -98,7 +98,7 @@ const resultOf = (tool: string, prompt: Prompt.Prompt) =>
 
 const coder = Agent.make("coder", {
   instructions: "Run a command.",
-  tools: [],
+  tools: [Agent.Bash],
   output: BashAnswer,
   maxTurns: 2,
 });
@@ -125,10 +125,9 @@ const useBash = ({ log }: TestInput) => {
     const vm = yield* vms
       .start({ name: "main", image: "test" })
       .pipe(Effect.orDie);
-    const conversation = yield* coder.start({
-      model: "model-a",
-      checkout: { vm, directory: "/" },
-    });
+    const conversation = yield* coder
+      .start({ model: "model-a" })
+      .pipe(Effect.provideService(Agent.Checkout, { vm, directory: "/" }));
 
     return yield* conversation.ask({ name: "work", prompt: "Begin." });
   }).pipe(Effect.scoped, Effect.provide(models.layer));
@@ -162,10 +161,9 @@ const approveBesideAgent = ({ log }: TestInput) => {
     const vm = yield* vms
       .start({ name: "main", image: "test" })
       .pipe(Effect.orDie);
-    const conversation = yield* coder.start({
-      model: "model-a",
-      checkout: { vm, directory: "/" },
-    });
+    const conversation = yield* coder
+      .start({ model: "model-a" })
+      .pipe(Effect.provideService(Agent.Checkout, { vm, directory: "/" }));
 
     const [answer] = yield* Effect.all(
       [

@@ -1,17 +1,19 @@
 /** The tool that runs the commands of an agent in its VM. */
-import { Effect, Schema } from "effect";
+import { Context, Effect, Option, Schema } from "effect";
 import { Tool, Toolkit } from "effect/ai";
 import { ProcessWorker } from "../process-worker-service.ts";
 import { CommandResult } from "../vm/guest.ts";
 import type { Vm } from "../vm/vm.ts";
 
-export const BASH = "bash";
-
-export interface Checkout {
-  readonly vm: Vm;
-  /** Each command starts here. */
-  readonly directory: string;
-}
+/** Where the commands of an agent run. Each agent can have its own. */
+export class Checkout extends Context.Service<
+  Checkout,
+  {
+    readonly vm: Vm;
+    /** Each command starts here. */
+    readonly directory: string;
+  }
+>()("segno/agent/Checkout") {}
 
 const DEFAULT_SECONDS = 120;
 const MAX_SECONDS = 1800;
@@ -22,7 +24,7 @@ const MAX_CHARACTERS = 30_000;
 const RESTARTED =
   "The VM restarted. Programs that ran in the background are gone.";
 
-const bash = Tool.make(BASH, {
+export const Bash = Tool.make("bash", {
   description: [
     "Runs a command with bash in your VM.",
     "Each command starts in the directory of your checkout. A `cd` or a variable does not stay for the next command.",
@@ -40,9 +42,10 @@ const bash = Tool.make(BASH, {
   }),
   success: CommandResult,
   failure: Schema.String,
+  dependencies: [Checkout],
 });
 
-const bashToolkit = Toolkit.make(bash);
+const bashToolkit = Toolkit.make(Bash);
 
 const shorten = ({
   exitCode,
@@ -57,53 +60,60 @@ const shorten = ({
 };
 
 /** If the VM is lost, the worker stops, so that no result is saved. */
-export const bashFor = Effect.fn("bashFor")(function* ({
-  vm: { guest },
-  directory,
-}: Checkout) {
-  const worker = yield* ProcessWorker;
+export const bashLayer = bashToolkit.toLayer(
+  Effect.gen(function* () {
+    const worker = yield* ProcessWorker;
 
-  const handlers = bashToolkit.toLayer({
-    bash: ({ command, timeoutSeconds = DEFAULT_SECONDS }) => {
-      const result = Effect.gen(function* () {
-        const finished = yield* guest.runCommand({
-          command,
-          directory,
-          timeoutSeconds,
-        });
-        yield* guest.sync();
+    return bashToolkit.of({
+      bash: ({ command, timeoutSeconds = DEFAULT_SECONDS }) => {
+        const result = Effect.gen(function* () {
+          const {
+            vm: { guest },
+            directory,
+          } = yield* Checkout;
+          const finished = yield* guest.runCommand({
+            command,
+            directory,
+            timeoutSeconds,
+          });
+          yield* guest.sync();
 
-        return shorten(finished);
-      }).pipe(
-        Effect.catchTags({
-          GuestCommandError: ({ reason }) => Effect.fail(reason),
-          RpcClientError: (error) =>
-            Effect.logError("The connection to a VM broke", error).pipe(
-              Effect.andThen(worker.stop),
-            ),
-        }),
-      );
+          return shorten(finished);
+        }).pipe(
+          Effect.catchTags({
+            GuestCommandError: ({ reason }) => Effect.fail(reason),
+            RpcClientError: (error) =>
+              Effect.logError("The connection to a VM broke", error).pipe(
+                Effect.andThen(worker.stop),
+              ),
+          }),
+        );
 
-      // Stops the worker before it interrupts the command, because a VM that hangs cannot confirm that.
-      const hang = Effect.sleep(
-        `${timeoutSeconds + EXTRA_SECONDS} seconds`,
-      ).pipe(
-        Effect.andThen(Effect.logError("A VM does not answer")),
-        Effect.andThen(worker.stop),
-      );
+        // Stops the worker before it interrupts the command, because a VM that hangs cannot confirm that.
+        const hang = Effect.sleep(
+          `${timeoutSeconds + EXTRA_SECONDS} seconds`,
+        ).pipe(
+          Effect.andThen(Effect.logError("A VM does not answer")),
+          Effect.andThen(worker.stop),
+        );
 
-      return Effect.raceFirst(result, hang);
-    },
-  });
+        return Effect.raceFirst(result, hang);
+      },
+    });
+  }),
+);
 
-  return yield* bashToolkit.pipe(Effect.provide(handlers));
+/** For each result of `Bash`, also if the command did not run again after a restart. */
+export const withRestartNote = Effect.fn("withRestartNote")(function* (
+  result: Schema.Json,
+): Effect.fn.Return<Schema.Json> {
+  const checkout = yield* Effect.serviceOption(Checkout);
+  if (Option.isNone(checkout)) return result;
+
+  const isDue = yield* checkout.value.vm.takeRestartNotice;
+  if (!isDue) return result;
+
+  return typeof result === "string"
+    ? `${result}\n\n${RESTARTED}`
+    : { ...(result as Record<string, Schema.Json>), note: RESTARTED };
 });
-
-export const withRestartNote = (vm: Vm, result: Schema.Json) =>
-  Effect.map(vm.takeRestartNotice, (isDue): Schema.Json => {
-    if (!isDue) return result;
-
-    return typeof result === "string"
-      ? `${result}\n\n${RESTARTED}`
-      : { ...(result as Record<string, Schema.Json>), note: RESTARTED };
-  });
