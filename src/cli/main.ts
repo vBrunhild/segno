@@ -6,6 +6,7 @@ import { FetchHttpClient } from "effect/http";
 import { RunId } from "../api.ts";
 import { checkWorkflow } from "./check-workflow.ts";
 import { toUserError } from "./errors.ts";
+import { openBoard } from "./board.ts";
 import { cancelRun, showRun, showRuns } from "./runs.ts";
 import { serve } from "./serve.ts";
 import { settingsLayer } from "./settings.ts";
@@ -72,9 +73,20 @@ const cancel = Command.make("cancel", { id: runId }, ({ id }) =>
   cancelRun(id).pipe(Effect.mapError((error) => toUserError(error))),
 ).pipe(Command.withDescription("Cancel a run"));
 
+const board = Command.make("board", {}, () =>
+  openBoard().pipe(Effect.mapError((error) => toUserError(error))),
+).pipe(Command.withDescription("Open the live board in the browser"));
+
 const segno = Command.make("segno").pipe(
   Command.withDescription("Run workflows of agents and code"),
-  Command.withSubcommands([setupCommand, serveCommand, check, status, cancel]),
+  Command.withSubcommands([
+    setupCommand,
+    serveCommand,
+    check,
+    board,
+    status,
+    cancel,
+  ]),
 );
 
 Command.run(segno, { version: "0.0.0" }).pipe(

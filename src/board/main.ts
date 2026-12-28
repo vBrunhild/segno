@@ -1,6 +1,6 @@
 /** The page in the browser. It uses no code from Effect and only types from `src/api.ts`. */
 import { element, setText } from "./dom.ts";
-import { type Answer, get, post } from "./requests.ts";
+import { type Answer, get, post, signIn } from "./requests.ts";
 import { showRunList } from "./run-list.ts";
 import { showRunPage } from "./run-page.ts";
 
@@ -32,28 +32,26 @@ function pageFor(hash: string): Page {
   return runId === undefined ? showRunList : showRunPage(runId);
 }
 
-function showTokenForm(problem: string) {
-  const input = element("input");
-  input.type = "password";
-  input.required = true;
-  input.autocomplete = "off";
-  // A header cannot contain other characters.
-  input.pattern = "[!-~]+";
-
-  const form = element(
-    "form",
-    element("label", "Token of the server", input),
-    element("button", "Open"),
-  );
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    localStorage.setItem(TOKEN_KEY, input.value);
-    openPage();
-  });
-
+function showSignedOut(problem: string) {
   setText(notice, problem);
-  main.replaceChildren(form);
-  input.focus();
+  main.replaceChildren(element("p", "Run `segno board` to sign in"));
+}
+
+async function signInWith(code: string, signal: AbortSignal) {
+  const answer = await signIn(code, signal);
+  if (signal.aborted) return;
+
+  if (answer._tag !== "Success") {
+    showSignedOut(
+      answer._tag === "Refused"
+        ? "This link was already used or is too old"
+        : "No connection to the server",
+    );
+    return;
+  }
+
+  localStorage.setItem(TOKEN_KEY, answer.body.token);
+  openPage();
 }
 
 function openPage() {
@@ -61,9 +59,16 @@ function openPage() {
   current = new AbortController();
   const { signal } = current;
 
+  const code = /^#code=(.+)$/.exec(location.hash)?.[1];
+  if (code !== undefined) {
+    history.replaceState(null, "", "#/");
+    void signInWith(code, signal);
+    return;
+  }
+
   const token = localStorage.getItem(TOKEN_KEY);
   if (token === null) {
-    showTokenForm("");
+    showSignedOut("");
     return;
   }
 
@@ -73,7 +78,7 @@ function openPage() {
     if (answer._tag === "Refused") {
       current.abort();
       localStorage.removeItem(TOKEN_KEY);
-      showTokenForm("The server refused the token");
+      showSignedOut("The server refused the token");
       return answer;
     }
 

@@ -8,7 +8,8 @@ export type Answer<Body> =
 
 interface Request {
   readonly path: string;
-  readonly token: string;
+  /** Null only for the sign-in. */
+  readonly token: string | null;
   readonly signal: AbortSignal;
 }
 
@@ -23,7 +24,7 @@ async function request<Body>(
     const response = await fetch(path, {
       ...options.init,
       headers: {
-        authorization: `Bearer ${token}`,
+        ...(token === null ? {} : { authorization: `Bearer ${token}` }),
         "content-type": "application/json",
       },
       signal,
@@ -51,3 +52,14 @@ export const post = (options: Request, payload: unknown) =>
     init: { method: "POST", body: JSON.stringify(payload) },
     readBody: async () => {},
   });
+
+/** Exchanges the code of a link from `segno board` for the token. */
+export const signIn = (code: string, signal: AbortSignal) =>
+  request(
+    { path: "/board/sign-in", token: null, signal },
+    {
+      init: { method: "POST", body: JSON.stringify({ code }) },
+      readBody: async (response) =>
+        (await response.json()) as { readonly token: string },
+    },
+  );

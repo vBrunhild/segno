@@ -5,6 +5,7 @@ import {
   HttpApiEndpoint,
   HttpApiGroup,
   HttpApiMiddleware,
+  HttpApiSchema,
   HttpApiSecurity,
 } from "effect/http-api";
 
@@ -279,6 +280,22 @@ export class Authorization extends HttpApiMiddleware.Service<Authorization>()(
 ) {}
 
 export class Api extends HttpApi.make("segno").add(
+  HttpApiGroup.make("board")
+    .add(
+      HttpApiEndpoint.post("createCode", "/codes", {
+        success: Schema.Struct({ code: Schema.String }),
+      }).middleware(Authorization),
+      /** Needs no token, because the browser gets it here. */
+      HttpApiEndpoint.post("signIn", "/sign-in", {
+        payload: Schema.Struct({ code: Schema.String }),
+        success: HttpApiSchema.WithHeaders(
+          Schema.Struct({ token: Schema.String }),
+          { "cache-control": Schema.Literal("no-store") },
+        ),
+        error: Unauthorized,
+      }),
+    )
+    .prefix("/board"),
   HttpApiGroup.make("workflows")
     .add(
       HttpApiEndpoint.post("deploy", "/deploy", {

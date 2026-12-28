@@ -2,13 +2,14 @@ import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
 import { Effect, Layer, Redacted } from "effect";
 import { HttpRouter } from "effect/http";
-import { HttpApiBuilder } from "effect/http-api";
+import { HttpApiBuilder, HttpApiSchema } from "effect/http-api";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Api, Authorization, type CostLimit, Unauthorized } from "../api.ts";
 import { boardLayer } from "./board.ts";
 import { Bundles } from "./bundles.ts";
 import { Runs } from "./runs.ts";
 import { Settings } from "./settings.ts";
+import { SignInCodes } from "./sign-in-codes.ts";
 import { TablesLayer } from "./tables.ts";
 import { processWorkersLayer } from "./process-workers.ts";
 import { vmCleanupLayer } from "./vm-cleanup.ts";
@@ -62,6 +63,28 @@ const WorkflowsHandlers = HttpApiBuilder.group(
   }),
 );
 
+const boardHandlers = (token: Redacted.Redacted) =>
+  HttpApiBuilder.group(
+    Api,
+    "board",
+    Effect.fn(function* (handlers) {
+      const codes = yield* SignInCodes;
+
+      return handlers.handleAll({
+        createCode: () => Effect.map(codes.create, (code) => ({ code })),
+        signIn: Effect.fn(function* ({ payload }) {
+          if (!(yield* codes.use(payload.code)))
+            return yield* new Unauthorized();
+
+          return HttpApiSchema.withHeaders({
+            body: { token: Redacted.value(token) },
+            headers: { "cache-control": "no-store" as const },
+          });
+        }),
+      });
+    }),
+  ).pipe(Layer.provide(SignInCodes.layer));
+
 /** The API without an HTTP server and a database, so tests can choose both. */
 export const apiLayer = (options: {
   readonly token: Redacted.Redacted;
@@ -69,6 +92,7 @@ export const apiLayer = (options: {
 }) =>
   HttpRouter.serve(
     HttpApiBuilder.layer(Api).pipe(
+      Layer.provide(boardHandlers(options.token)),
       Layer.provide(RunsHandlers),
       Layer.provide(WorkflowsHandlers),
       Layer.provide(authorizationLayer(options.token)),

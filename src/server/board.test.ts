@@ -90,18 +90,18 @@ const submit = Effect.fn("submit")(function* (workflow: string) {
   return run;
 });
 
-const typeToken = (view: Bun.WebView, token: string) =>
-  Effect.promise(async () => {
-    await view.click("input");
-    await view.type(token);
-    await view.press("Enter");
-  });
+const signInLink = Effect.fn("signInLink")(function* (url: string) {
+  const client = yield* connect(TOKEN);
+  const { code } = yield* client.board.createCode();
 
-/** Opens a page of the board with the right token. */
-const openBoard = Effect.fn("openBoard")(function* (url: string) {
-  const view = yield* openPage(url);
-  yield* waitForText(view, "Token of the server");
-  yield* typeToken(view, TOKEN);
+  return `${url}/#code=${code}`;
+});
+
+/** Signs in, and then opens the page with this hash. */
+const openBoard = Effect.fn("openBoard")(function* (url: string, hash = "#/") {
+  const view = yield* openPage(yield* signInLink(url));
+  yield* waitForText(view, "Runs");
+  yield* evaluate(view, `location.hash = ${JSON.stringify(hash)}`);
 
   return view;
 });
@@ -111,7 +111,7 @@ const openRunningRun = Effect.fn("openRunningRun")(function* (url: string) {
   const sql = yield* SqlClient.SqlClient;
   const run = yield* submit("First");
   yield* sql`UPDATE runs SET status = 'running' WHERE id = ${run.id}`;
-  const view = yield* openBoard(`${url}/#/runs/${run.id}`);
+  const view = yield* openBoard(url, `#/runs/${run.id}`);
   yield* waitForText(view, "running");
 
   return { run, view };
@@ -188,27 +188,60 @@ test("the files of the board need no token, and the API does", () =>
     }),
   ));
 
-test("the page asks for the token and keeps the right one", () =>
+test("a link signs in once, and a reload keeps the token", () =>
   withBoard((url) =>
     Effect.gen(function* () {
       yield* submit("First");
+      const link = yield* signInLink(url);
+
+      const view = yield* openPage(link);
+      yield* waitForText(view, "First");
+      expect(yield* evaluate<string>(view, "location.href")).toBe(`${url}/#/`);
+      yield* Effect.promise(() => view.reload());
+      yield* waitForText(view, "First");
+
+      yield* evaluate(view, "localStorage.clear()");
+      yield* evaluate(view, `location.href = ${JSON.stringify(link)}`);
+      yield* waitForText(view, "This link was already used or is too old");
+      yield* waitForText(view, "Run `segno board` to sign in");
+      expect(
+        yield* evaluate<string>(view, "document.body.innerText"),
+      ).not.toContain("First");
+    }),
+  ));
+
+test("without the right token, the page tells how to sign in", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
       const view = yield* openPage(url);
-      yield* waitForText(view, "Token of the server");
+      yield* waitForText(view, "Run `segno board` to sign in");
       expect(
         yield* evaluate<number>(
           view,
           "performance.getEntriesByType('resource').filter(({ name }) => name.includes('/runs')).length",
         ),
       ).toBe(0);
+      expect(
+        yield* evaluate<number>(
+          view,
+          "document.querySelectorAll('input').length",
+        ),
+      ).toBe(0);
 
-      yield* typeToken(view, "a-wrong-token");
-      yield* waitForText(view, "The server refused the token");
-      expect(yield* evaluate<number>(view, "localStorage.length")).toBe(0);
-
-      yield* typeToken(view, TOKEN);
-      yield* waitForText(view, "First");
+      yield* evaluate(view, "localStorage.setItem('segno-token', 'wrong')");
       yield* Effect.promise(() => view.reload());
-      yield* waitForText(view, "First");
+      yield* waitForText(view, "The server refused the token");
+      yield* waitForText(view, "Run `segno board` to sign in");
+      expect(yield* evaluate<number>(view, "localStorage.length")).toBe(0);
+    }),
+  ));
+
+test("a code for the board needs the token", () =>
+  withBoard(() =>
+    Effect.gen(function* () {
+      const { status } = yield* HttpClient.post("/board/codes");
+
+      expect(status).toBe(401);
     }),
   ));
 
@@ -366,7 +399,7 @@ test("a run with many events shows each activity once", () =>
       `;
       yield* sql`UPDATE runs SET event_count = 2500 WHERE id = ${run.id}`;
 
-      const view = yield* openBoard(`${url}/#/runs/${run.id}`);
+      const view = yield* openBoard(url, `#/runs/${run.id}`);
       yield* waitForText(view, "step-2500");
       expect(yield* rowsOf(view, "Now")).toHaveLength(2_500);
     }),
@@ -638,7 +671,7 @@ test("a run that does not exist has a link to all runs", () =>
   withBoard((url) =>
     Effect.gen(function* () {
       yield* submit("First");
-      const view = yield* openBoard(`${url}/#/runs/${crypto.randomUUID()}`);
+      const view = yield* openBoard(url, `#/runs/${crypto.randomUUID()}`);
       yield* waitForText(view, "This run does not exist");
 
       yield* Effect.promise(() => view.click("main a"));
