@@ -33,7 +33,7 @@ segno board
 
 The log of the server is in `journalctl --user --unit segno`.
 
-Postgres listens only on a local socket and knows you from your Linux user, so it needs no password and no port.
+The database is [ParadeDB](https://www.paradedb.com), which is Postgres with search and vectors. It runs in a Podman container of your user, without root and without a network. The first start downloads its image of about 1.2 GB, and `journalctl --user --unit segno-postgres` shows the progress. Only you can open its socket, so it needs no password. The data is in `~/.local/state/segno/postgres`.
 
 ### Images for virtual machines
 

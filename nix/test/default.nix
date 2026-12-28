@@ -4,6 +4,14 @@
   segno,
 }: let
   programs = pkgs.callPackage ./programs.nix {};
+
+  # The machine of the test has no internet.
+  postgresImage = pkgs.dockerTools.pullImage {
+    imageName = "docker.io/paradedb/paradedb";
+    imageDigest = "sha256:eb163aa2c6e738f9b0b4a2f96dff2d21133bfe857684222bc4e54a3df7f05255";
+    hash = "sha256-8qxxGRRPpka8x2f6tB67XIKcCgypCfQP/KhPcvSG15o=";
+    finalImageTag = "test";
+  };
 in
   pkgs.testers.runNixOSTest {
     name = "segno";
@@ -14,10 +22,9 @@ in
       virtualisation = {
         memorySize = 4096;
         cores = 2;
-        diskSize = 6144;
+        diskSize = 12288;
       };
 
-      # The name is not "segno", because the role of the database has that name.
       users.users.ada = {
         isNormalUser = true;
         linger = true;
@@ -32,12 +39,14 @@ in
       environment.etc = {
         "vm-image".source = import ./guest.nix {inherit pkgs programs;};
         "segno".source = programs;
+        "postgres-image".source = postgresImage;
         "dbus-session.conf".source = "${pkgs.dbus}/share/dbus-1/session.conf";
       };
 
       services.segno = {
         enable = true;
         user = "ada";
+        postgresImage = "docker.io/paradedb/paradedb:test";
       };
       services.segno-vmd = {
         maxVms = 2;

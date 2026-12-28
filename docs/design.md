@@ -530,7 +530,7 @@ The server and the workers are separate processes on one machine. They share one
 
 The user starts the server with `segno serve`. If Postgres is not available, the server does not start.
 
-On NixOS, one module installs the server, Postgres and `segno-vmd`. The server is a service of the user, because its secrets are in the keyring of the desktop. Only `segno-vmd` runs as root. Postgres has no port and accepts the user through its socket, so there is no password. Later sources connect to the server too.
+On NixOS, one module installs the server, Postgres and `segno-vmd`. The server is a service of the user, because its secrets are in the keyring of the desktop. Only `segno-vmd` runs as root. Postgres is the ParadeDB image in a rootless Podman container. It has no network. Its socket is in the runtime directory of the user, which no other user can open, so there is no password. Later sources connect to the server too.
 
 The server has an HTTP API with JSON, built with `effect/http-api`. The CLI uses the typed client from the same definition. HTTP over a port also works when the server runs in a container.
 

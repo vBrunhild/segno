@@ -67,7 +67,8 @@ export default defineWorkflow({
 """
 
 machine.wait_for_unit("segno-vmd.service")
-machine.wait_for_unit("postgresql.target")
+machine.wait_for_unit("user@1000.service")
+machine.succeed(as_owner("podman load --input /etc/postgres-image"), timeout=600)
 
 image = import_image("/etc/vm-image/")
 machine.succeed(
@@ -108,8 +109,19 @@ with subtest("the server deletes the disks of a run that succeeded"):
     # The disks of the first subtest belong to no run. They show that the path is right.
     machine.succeed(f"test -e {disks}/contract")
 
-with subtest("the database has no port"):
+with subtest("only the owner reaches the database"):
     machine.fail("ss --listening --tcp --numeric | grep 5432")
+    socket = "/run/user/1000/segno/postgres/.s.PGSQL.5432"
+    machine.succeed(f"test -S {socket}")
+    machine.fail(f"runuser -u nobody -- test -e {socket}")
+
+with subtest("the database keeps its data after a restart"):
+    machine.succeed("systemctl --user --machine ada@ restart segno-postgres.service", timeout=120)
+    machine.succeed("journalctl _UID=1000 --grep 'database system is shut down'")
+    machine.fail("journalctl _UID=1000 --grep 'was not properly shut down'")
+    machine.wait_until_succeeds(
+        f"curl --silent --fail -H '{AUTHORIZATION}' {API}/{run_id}", timeout=60
+    )
 
 with subtest("the installed server has the board"):
     machine.succeed(f"curl --silent --fail {SERVER}/board.js > /dev/null")
