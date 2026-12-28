@@ -2,6 +2,7 @@
 {
   pkgs,
   segno-vmd,
+  segno,
 }: let
   programs = pkgs.callPackage ./programs.nix {};
 in
@@ -22,10 +23,18 @@ in
       };
 
       users.users.segno.isNormalUser = true;
-      environment.systemPackages = [pkgs.bun pkgs.curl pkgs.jq];
+      environment.systemPackages = [
+        segno
+        pkgs.bun
+        pkgs.curl
+        pkgs.dbus
+        pkgs.gnome-keyring
+        pkgs.jq
+      ];
       environment.etc = {
         "vm-image".source = import ./guest.nix {inherit pkgs programs;};
         "segno".source = programs;
+        "dbus-session.conf".source = "${pkgs.dbus}/share/dbus-1/session.conf";
       };
 
       services.segno-vmd = {
@@ -53,7 +62,6 @@ in
 
       # The test starts it after the import, because the settings need the image ID.
       systemd.services.segno = {
-        path = [pkgs.util-linux];
         environment = {
           SEGNO_TOKEN = "a-token-for-the-tests";
           SEGNO_DATABASE_URL = "postgres://segno@127.0.0.1/segno";
@@ -61,7 +69,7 @@ in
         serviceConfig = {
           User = "segno";
           EnvironmentFile = "/run/segno-images";
-          ExecStart = "${pkgs.bun}/bin/bun --no-install ${programs}/server.js";
+          ExecStart = "${segno}/bin/segno serve";
         };
       };
     };

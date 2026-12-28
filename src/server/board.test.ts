@@ -11,9 +11,6 @@ import {
 } from "effect";
 import { HttpClient, HttpServer } from "effect/http";
 import { SqlClient } from "effect/sql";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { CostLimit, RequestId, type RunId } from "../api.ts";
 import { insertEvent } from "../run-events.ts";
 import {
@@ -678,51 +675,6 @@ test("a run that does not exist has a link to all runs", () =>
       yield* waitForText(view, "First");
     }),
   ));
-
-test("the server serves the board from one bundled file", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "segno-board-"));
-  const { url } = await postgres.createDatabase();
-  await Bun.build({
-    entrypoints: [join(import.meta.dir, "../testing/real-vm/server.ts")],
-    target: "bun",
-    outdir: directory,
-  });
-
-  const port = 20_000 + Math.floor(Math.random() * 10_000);
-  const server = Bun.spawn([process.execPath, "server.js"], {
-    cwd: directory,
-    env: {
-      ...process.env,
-      SEGNO_TOKEN: TOKEN,
-      SEGNO_DATABASE_URL: url,
-      SEGNO_PORT: String(port),
-      SEGNO_VMD_SOCKET: join(directory, "no-vmd.sock"),
-    },
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-
-  try {
-    const address = `http://127.0.0.1:${port}`;
-    const deadline = Date.now() + 20_000;
-    while (
-      !(await fetch(address).then(
-        ({ ok }) => ok,
-        () => false,
-      ))
-    ) {
-      if (Date.now() > deadline) throw new Error("The server did not start");
-      await Bun.sleep(100);
-    }
-
-    for (const path of Object.keys(FILES))
-      expect((await fetch(address + path)).status).toBe(200);
-  } finally {
-    server.kill();
-    await server.exited;
-    await rm(directory, { recursive: true, force: true });
-  }
-});
 
 test("the board marks a trial", () =>
   withBoard((url) =>

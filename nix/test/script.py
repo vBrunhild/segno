@@ -1,4 +1,5 @@
 import json
+import shlex
 import uuid
 
 SERVER = "http://127.0.0.1:4747"
@@ -39,6 +40,31 @@ def ended_run(run: str) -> dict:
     ended = 'select(.status | IN("succeeded", "failed", "cancelled"))'
     return json.loads(machine.wait_until_succeeds(f"{get} | jq --exit-status '{ended}'", timeout=300))
 
+
+def as_owner(command: str) -> str:
+    return f"su --login segno --command {shlex.quote(command)}"
+
+
+def segno(command: str) -> str:
+    # Bun reads a .env by default, and this one has a wrong address.
+    return machine.succeed(
+        as_owner(f"cd project && SEGNO_TOKEN=a-token-for-the-tests segno {command}")
+    )
+
+
+WORKFLOW = """
+import { Effect, Schema } from "effect";
+import { defineWorkflow } from "segno";
+
+export default defineWorkflow({
+  name: "Hello",
+  description: "Greets a person",
+  input: Schema.Struct({ person: Schema.String }),
+  output: Schema.String,
+  sameWork: ({ person }) => person,
+  run: ({ person }) => Effect.succeed("Hello " + person),
+});
+"""
 
 machine.wait_for_unit("segno-vmd.service")
 machine.wait_for_unit("postgresql.target")
@@ -81,3 +107,33 @@ with subtest("the server deletes the disks of a run that succeeded"):
     machine.wait_until_fails(f"test -e {disks}/{run_id}-main", timeout=120)
     # The disks of the first subtest belong to no run. They show that the path is right.
     machine.succeed(f"test -e {disks}/contract")
+
+with subtest("the installed server has the board"):
+    machine.succeed(f"curl --silent --fail {SERVER}/board.js > /dev/null")
+
+with subtest("the owner checks, deploys and runs a workflow from the terminal"):
+    directory = "/home/segno/.local/share/segno/repositories/examples/workflows/Hello"
+    machine.succeed(
+        as_owner(f"mkdir -p {directory} project && echo SEGNO_URL=http://127.0.0.1:1 > project/.env"),
+        f"cat > {directory}/main.ts <<'EOF'\n{WORKFLOW}\nEOF",
+    )
+
+    assert "examples/Hello has no errors" in segno("check Hello")
+    assert "examples/Hello is live" in segno("deploy Hello")
+
+    started = segno("""submit Hello '{"person": "Ada"}'""")
+    [run_line] = [line for line in started.splitlines() if line.startswith("Run:")]
+    ended_run(run_line.split()[1])
+    assert "Hello Ada" in segno(f"status {run_line.split()[1]}")
+
+with subtest("the installed program can use the keyring"):
+    # The keyring is empty and unlocked.
+    status = (
+        "export XDG_RUNTIME_DIR=$(mktemp -d); "
+        "printf password | gnome-keyring-daemon --unlock --components=secrets > /dev/null; "
+        "segno status 2>&1"
+    )
+    session = f"dbus-run-session --config-file=/etc/dbus-session.conf -- sh -c {shlex.quote(status)}"
+    output = machine.fail(as_owner(session))
+    assert "segno setup" in output, output
+    assert "Cannot read" not in output, output

@@ -10,6 +10,7 @@
   };
 
   outputs = {
+    self,
     nixpkgs,
     segno-vmd,
     ...
@@ -43,8 +44,13 @@
       }
     );
 
+    packages = forAllSystems (system: {
+      default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix {};
+    });
+
     checks.x86_64-linux.vm = import ./nix/test {
       inherit segno-vmd;
+      segno = self.packages.x86_64-linux.default;
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
     };
   };
