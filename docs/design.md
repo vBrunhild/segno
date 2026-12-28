@@ -99,12 +99,14 @@ export default defineWorkflow({
 
   run: Effect.fn(function* (input) {
     const checkout = yield* Resource.acquire(Checkout, { repo: input.repo });
-    const fixer = yield* Fixer.start({ checkout, model: "large-model" });
+    const fixer = yield* Fixer.start({ model: "large-model" })
+      .pipe(Effect.provideService(Agent.Checkout, checkout));
     const fix = yield* fixer.ask({ name: "fix", prompt: fixBrief(input) });
     yield* runChecks(checkout);
 
     const copy = yield* Resource.acquire(Checkout, { repo: input.repo, commit: fix.commit });
-    const reviewer = yield* Reviewer.start({ checkout: copy, model: "small-model" });
+    const reviewer = yield* Reviewer.start({ model: "small-model" })
+      .pipe(Effect.provideService(Agent.Checkout, copy));
     yield* reviewer.ask({ name: "review", prompt: reviewBrief(fix) });
     yield* waitForApproval("open-pull-request");
     return yield* openPullRequest(checkout);
@@ -219,7 +221,6 @@ const Fixer = Agent.make("fixer", {
 });
 
 const fixer = yield* Fixer.start({
-  checkout,
   model: "large-model",
   thinking: "high",
   promptCache: "short",
