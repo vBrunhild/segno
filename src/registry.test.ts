@@ -1,15 +1,16 @@
 import { expect, test } from "bun:test";
-import { Schema } from "effect";
-import { Workflow } from "effect/workflow";
-import { makeRegistry, registerWorkflow } from "./registry.ts";
+import { Effect, Schema } from "effect";
+import { makeRegistry } from "./registry.ts";
+import { defineWorkflow } from "./workflow.ts";
 
-const fix = registerWorkflow(
-  Workflow.make("Fix", {
-    payload: { issue: Schema.Finite },
-    idempotencyKey: ({ issue }) => String(issue),
-  }),
-  "Fixes an issue",
-);
+const fix = defineWorkflow({
+  name: "Fix",
+  description: "Fixes an issue",
+  input: Schema.Struct({ issue: Schema.Finite }),
+  output: Schema.Void,
+  sameWork: ({ issue }) => String(issue),
+  run: () => Effect.void,
+});
 
 test("two workflows cannot have the same name", () => {
   expect(() => makeRegistry([fix, fix])).toThrow(

@@ -12,31 +12,33 @@ import {
 } from "effect";
 import { HttpClient } from "effect/http";
 import { SqlClient } from "effect/sql";
-import { Workflow } from "effect/workflow";
 import { CostLimit, RequestId, type RunId, type Submission } from "../api.ts";
-import { makeRegistry, registerWorkflow } from "../registry.ts";
+import { makeRegistry } from "../registry.ts";
 import { connect } from "../testing/client.ts";
 import { startPostgres } from "../testing/postgres.ts";
+import { defineWorkflow } from "../workflow.ts";
 import { apiLayer, serverLayer } from "./server.ts";
 
 const TOKEN = "a-token-for-the-tests";
 
 const registry = makeRegistry([
-  registerWorkflow(
-    Workflow.make("Fix", {
-      payload: { issue: Schema.Finite },
-      idempotencyKey: ({ issue }) => String(issue),
-    }),
-    "Fixes an issue",
-  ),
-  registerWorkflow(
-    Workflow.make("Research", {
-      payload: { topic: Schema.String },
-      idempotencyKey: ({ topic }) => topic,
-    }),
-    "Researches a topic",
-    { costLimit: CostLimit.make(20) },
-  ),
+  defineWorkflow({
+    name: "Fix",
+    description: "Fixes an issue",
+    input: Schema.Struct({ issue: Schema.Finite }),
+    output: Schema.Void,
+    sameWork: ({ issue }) => String(issue),
+    run: () => Effect.void,
+  }),
+  defineWorkflow({
+    name: "Research",
+    description: "Researches a topic",
+    input: Schema.Struct({ topic: Schema.String }),
+    output: Schema.Void,
+    sameWork: ({ topic }) => topic,
+    costLimit: 20,
+    run: () => Effect.void,
+  }),
 ]);
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;

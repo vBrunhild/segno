@@ -12,13 +12,12 @@ import {
 } from "effect";
 import { HttpClient, HttpServer } from "effect/http";
 import { SqlClient } from "effect/sql";
-import { Workflow } from "effect/workflow";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CostLimit, RequestId, type RunId } from "../api.ts";
 import { insertEvent } from "../run-events.ts";
-import { makeRegistry, registerWorkflow } from "../registry.ts";
+import { makeRegistry } from "../registry.ts";
 import {
   evaluate,
   openPage,
@@ -27,6 +26,7 @@ import {
 } from "../testing/browser.ts";
 import { connect } from "../testing/client.ts";
 import { startPostgres } from "../testing/postgres.ts";
+import { defineWorkflow } from "../workflow.ts";
 import { apiLayer } from "./server.ts";
 
 setDefaultTimeout(60_000);
@@ -40,13 +40,14 @@ const FILES = {
 };
 
 const workflowNamed = (name: string) =>
-  registerWorkflow(
-    Workflow.make(name, {
-      payload: { id: Schema.String },
-      idempotencyKey: ({ id }) => id,
-    }),
-    "A workflow for the tests",
-  );
+  defineWorkflow({
+    name,
+    description: "A workflow for the tests",
+    input: Schema.Struct({ id: Schema.String }),
+    output: Schema.Void,
+    sameWork: ({ id }) => id,
+    run: () => Effect.void,
+  });
 
 const registry = makeRegistry([
   workflowNamed("First"),

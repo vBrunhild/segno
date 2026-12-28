@@ -1,11 +1,21 @@
 /** Workflows for the tests of the workers. They write what happens to the file `log`. */
-import { Schema } from "effect";
-import { Workflow } from "effect/workflow";
-import { existsSync, readFileSync } from "node:fs";
-import { AskError } from "../agent/agent.ts";
-import { ProcessWorkerId } from "../process-worker-service.ts";
+import { Effect, Schema } from "effect";
+import { type Prompt, Tool, Toolkit } from "effect/ai";
+import { DurableClock, Workflow } from "effect/workflow";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import * as Agent from "../agent/agent.ts";
+import { fakeReply, makeFakeModels } from "../agent/fake-models.ts";
+import { Models } from "../agent/models.ts";
+import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
+import { RunVms } from "../vm/run-vms.ts";
+import {
+  type DefinedWorkflow,
+  defineWorkflow,
+  step,
+  waitForApproval,
+} from "../workflow.ts";
 
-const input = {
+export const TestInput = Schema.Struct({
   log: Schema.String,
 
   /** Stops one worker of the run at one of its writes. */
@@ -21,101 +31,487 @@ const input = {
   crash: Schema.optionalKey(
     Schema.Literals(["request", "read", "send", "put"]),
   ),
-};
-
-const idempotencyKey = ({ log }: { readonly log: string }) => log;
-
-export const TestInput = Schema.Struct(input);
+});
 export type TestInput = typeof TestInput.Type;
+
+const sameWork = ({ log }: TestInput) => log;
+
+const VmAnswer = Schema.Struct({
+  restarted: Schema.Boolean,
+  output: Schema.String,
+});
+const RestartAnswer = Schema.Struct({ restarted: Schema.Boolean });
+const BashAnswer = Schema.Struct({
+  isFailure: Schema.Boolean,
+  result: Schema.Json,
+});
+const SentAnswer = Schema.Struct({
+  isFailure: Schema.Boolean,
+  result: Schema.String,
+});
+const WorkerAnswer = Schema.Struct({ worker: ProcessWorkerId });
 
 /** The lines of the file `log`. */
 export const readLog = (log: string) =>
   existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
 
+export const write = (log: string, line: string) =>
+  appendFileSync(log, `${line}\n`);
+
+const add = (log: string, name: string, value: number) =>
+  step({
+    name,
+    success: Schema.Finite,
+    execute: Effect.gen(function* () {
+      write(log, `ran ${name}`);
+      yield* Effect.sleep("5 millis");
+
+      return value;
+    }),
+  });
+
+const crash = step({
+  name: "crash",
+  execute: Effect.sync(() => process.exit(1)),
+});
+
+const senderTools = [
+  Tool.make("read", { success: Schema.String }).annotate(Tool.Readonly, true),
+  Tool.make("send", { success: Schema.String }),
+  Tool.make("put", { success: Schema.String }).annotate(Tool.Idempotent, true),
+] as const;
+
+const sender = Agent.make("sender", {
+  instructions: "Read, send, then put.",
+  tools: senderTools,
+  output: SentAnswer,
+  maxTurns: 2,
+});
+
+const resultOf = (tool: string, prompt: Prompt.Prompt) =>
+  prompt.content
+    .flatMap((message) => (message.role === "tool" ? message.content : []))
+    .find(
+      (part): part is Prompt.ToolResultPart =>
+        part.type === "tool-result" && part.name === tool,
+    );
+
+const coder = Agent.make("coder", {
+  instructions: "Run a command.",
+  tools: [],
+  output: BashAnswer,
+  maxTurns: 2,
+});
+
+const useBash = ({ log }: TestInput) => {
+  const models = makeFakeModels(({ prompt }) => {
+    const ran = resultOf("bash", prompt);
+    const call =
+      ran === undefined
+        ? {
+            name: "bash",
+            params: { command: `echo "ran bash" >> '${log}'; sleep 60` },
+          }
+        : {
+            name: "answer",
+            params: { isFailure: ran.isFailure, result: ran.result },
+          };
+
+    return Effect.succeed(fakeReply({ calls: [call] }));
+  });
+
+  return Effect.gen(function* () {
+    const vms = yield* RunVms;
+    const vm = yield* vms
+      .start({ name: "main", image: "test" })
+      .pipe(Effect.orDie);
+    const conversation = yield* coder.start({
+      model: "model-a",
+      checkout: { vm, directory: "/" },
+    });
+
+    return yield* conversation.ask({ name: "work", prompt: "Begin." });
+  }).pipe(Effect.scoped, Effect.provide(models.layer));
+};
+
+const approveBesideAgent = ({ log }: TestInput) => {
+  const models = makeFakeModels(({ prompt }) =>
+    Effect.gen(function* () {
+      const ran = resultOf("bash", prompt);
+      if (ran !== undefined)
+        return fakeReply({
+          calls: [
+            {
+              name: "answer",
+              params: { isFailure: ran.isFailure, result: ran.result },
+            },
+          ],
+        });
+
+      write(log, "ran request");
+      yield* Effect.sleep("1 second");
+
+      const command = `echo "ran bash" >> '${log}'; sleep 1; echo done`;
+      return fakeReply({ calls: [{ name: "bash", params: { command } }] });
+    }),
+  );
+
+  return Effect.gen(function* () {
+    write(log, "body");
+    const vms = yield* RunVms;
+    const vm = yield* vms
+      .start({ name: "main", image: "test" })
+      .pipe(Effect.orDie);
+    const conversation = yield* coder.start({
+      model: "model-a",
+      checkout: { vm, directory: "/" },
+    });
+
+    const [answer] = yield* Effect.all(
+      [
+        conversation.ask({ name: "work", prompt: "Begin." }),
+        waitForApproval("merge"),
+      ],
+      { concurrency: "unbounded" },
+    );
+    return answer;
+  }).pipe(Effect.scoped, Effect.provide(models.layer));
+};
+
+const useAgent = ({ log, crash }: TestInput) => {
+  const reach = (point: TestInput["crash"], line: string) =>
+    Effect.sync(() => {
+      write(log, line);
+      if (crash !== point || readLog(log).includes("crashed")) return;
+
+      write(log, "crashed");
+      process.exit(1);
+    });
+
+  const models = makeFakeModels(({ prompt, sessionId }) =>
+    Effect.gen(function* () {
+      const sent = resultOf("send", prompt);
+      yield* reach(
+        "request",
+        `request ${sent === undefined ? 1 : 2} ${sessionId}`,
+      );
+      if (sent === undefined)
+        return fakeReply({
+          calls: [
+            { name: "read", params: {} },
+            { name: "send", params: {} },
+            { name: "put", params: {} },
+          ],
+          cost: 0.25,
+        });
+
+      const { isFailure, result } = sent;
+      return fakeReply({
+        calls: [{ name: "answer", params: { isFailure, result } }],
+        cost: 0.5,
+      });
+    }),
+  );
+
+  const tools = Toolkit.make(...senderTools).toLayer({
+    read: () => Effect.as(reach("read", "ran read"), "read"),
+    send: () => Effect.as(reach("send", "ran send"), "sent"),
+    put: () => Effect.as(reach("put", "ran put"), "put"),
+  });
+
+  return Effect.gen(function* () {
+    const conversation = yield* sender.start({ model: "model-a" });
+
+    return yield* conversation.ask({ name: "work", prompt: "Begin." });
+  }).pipe(Effect.provide([models.layer, tools]));
+};
+
 /** Runs steps at the same time, waits for an approval and runs one more step. */
-export const Approve = Workflow.make("Approve", {
-  payload: input,
-  success: Schema.Struct({ total: Schema.Finite }),
-  idempotencyKey,
+const Approve = defineWorkflow({
+  name: "Approve",
+  description: "Waits for an approval",
+  input: TestInput,
+  output: Schema.Struct({ total: Schema.Finite }),
+  sameWork,
+  run: ({ log }) =>
+    Effect.gen(function* () {
+      yield* Workflow.addFinalizer(() =>
+        Effect.sync(() => write(log, "cleaned")),
+      );
+
+      const parts = yield* Effect.all(
+        [add(log, "a", 1), add(log, "b", 2), add(log, "c", 3)],
+        { concurrency: "unbounded" },
+      );
+
+      yield* waitForApproval("merge");
+      const last = yield* add(log, "d", 4);
+
+      return { total: parts[0] + parts[1] + parts[2] + last };
+    }),
 });
 
 /** Writes a log and fails one step, then waits for an approval while a slow step runs. */
-export const ApproveBesideStep = Workflow.make("ApproveBesideStep", {
-  payload: input,
-  idempotencyKey,
+const ApproveBesideStep = defineWorkflow({
+  name: "ApproveBesideStep",
+  description: "Waits while a step works",
+  input: TestInput,
+  output: Schema.Void,
+  sameWork,
+  run: ({ log }) =>
+    Effect.gen(function* () {
+      yield* step({
+        name: "check",
+        error: Schema.String,
+        execute: Effect.logWarning("Checks", { red: 2 }).pipe(
+          Effect.annotateLogs({ file: "a.ts" }),
+          Effect.andThen(Effect.fail("2 checks are red")),
+        ),
+      }).pipe(Effect.ignore);
+
+      const slow = Effect.sync(() => write(log, "ran slow")).pipe(
+        Effect.andThen(Effect.sleep("2 seconds")),
+      );
+      yield* Effect.all(
+        [step({ name: "slow", execute: slow }), waitForApproval("merge")],
+        { concurrency: "unbounded" },
+      );
+    }),
 });
 
 /** Its step stops the worker each time. */
-export const Crash = Workflow.make("Crash", { payload: input, idempotencyKey });
+const Crash = defineWorkflow({
+  name: "Crash",
+  description: "Crashes",
+  input: TestInput,
+  output: Schema.Void,
+  sameWork,
+  run: () => crash,
+});
 
 /** As `Crash`, but its step first starts a command in its own process group. */
-export const Background = Workflow.make("Background", {
-  payload: input,
-  idempotencyKey,
+const Background = defineWorkflow({
+  name: "Background",
+  description: "Leaves a command behind",
+  input: TestInput,
+  output: Schema.Void,
+  sameWork,
+  run: ({ log }) =>
+    step({
+      name: "background",
+      execute: Effect.sync(() => {
+        Bun.spawn([
+          "setsid",
+          "sh",
+          "-c",
+          'while true; do echo alive >> "$0"; sleep 0.02; done',
+          log,
+        ]);
+        Bun.sleepSync(200);
+        process.exit(1);
+      }),
+    }),
 });
 
 /** Saves a step before each of seven crashes. */
-export const Progress = Workflow.make("Progress", {
-  payload: input,
-  idempotencyKey,
+const Progress = defineWorkflow({
+  name: "Progress",
+  description: "Crashes between saved steps",
+  input: TestInput,
+  output: Schema.Void,
+  sameWork,
+  run: ({ log }) =>
+    Effect.gen(function* () {
+      for (let i = 1; i <= 7; i++) {
+        yield* add(log, `saved-${i}`, i);
+
+        yield* step({
+          name: `crash-${i}`,
+          execute: Effect.sync(() => {
+            if (readLog(log).includes(`crashed ${i}`)) return;
+
+            write(log, `crashed ${i}`);
+            process.exit(1);
+          }),
+        });
+      }
+    }),
 });
 
 /** Its first worker stops while the VM runs. */
-export const UseVm = Workflow.make("UseVm", {
-  payload: input,
-  success: Schema.Struct({ restarted: Schema.Boolean, output: Schema.String }),
-  idempotencyKey,
+const UseVm = defineWorkflow({
+  name: "UseVm",
+  description: "Uses a VM",
+  input: TestInput,
+  output: VmAnswer,
+  sameWork,
+  run: ({ log }) =>
+    step({
+      name: "use-vm",
+      success: VmAnswer,
+      execute: Effect.gen(function* () {
+        const vms = yield* RunVms;
+        const { guest, restarted } = yield* vms.start({
+          name: "main",
+          image: "test",
+        });
+
+        if (!readLog(log).includes("stopped")) {
+          write(log, "stopped");
+          process.exit(1);
+        }
+
+        const { output } = yield* guest.runCommand({
+          command: "echo hello",
+          directory: "/",
+          timeoutSeconds: 5,
+        });
+
+        return { restarted, output };
+      }).pipe(Effect.scoped, Effect.orDie),
+    }),
 });
 
 /** Its first worker waits until its VM stops. */
-export const LoseVm = Workflow.make("LoseVm", {
-  payload: input,
-  success: Schema.Struct({ restarted: Schema.Boolean }),
-  idempotencyKey,
+const LoseVm = defineWorkflow({
+  name: "LoseVm",
+  description: "Loses its VM",
+  input: TestInput,
+  output: RestartAnswer,
+  sameWork,
+  run: ({ log }) =>
+    step({
+      name: "lose-vm",
+      success: RestartAnswer,
+      execute: Effect.gen(function* () {
+        const vms = yield* RunVms;
+        const { restarted } = yield* vms.start({
+          name: "main",
+          image: "test",
+        });
+
+        if (!readLog(log).includes("started")) {
+          write(log, "started");
+          return yield* Effect.never;
+        }
+
+        return { restarted };
+      }).pipe(Effect.scoped, Effect.orDie),
+    }),
 });
 
 /** Its agent runs one command that has no end, then answers with the result. */
-export const UseBash = Workflow.make("UseBash", {
-  payload: input,
-  success: Schema.Struct({ isFailure: Schema.Boolean, result: Schema.Json }),
-  error: AskError,
-  idempotencyKey,
+const UseBash = defineWorkflow({
+  name: "UseBash",
+  description: "Runs a command of an agent",
+  input: TestInput,
+  output: BashAnswer,
+  errors: Agent.AskError,
+  sameWork,
+  run: useBash,
 });
 
 /** As `UseBash`, but the command ends, and an approval can come while the agent works. */
-export const ApproveBesideAgent = Workflow.make("ApproveBesideAgent", {
-  payload: input,
-  success: Schema.Struct({ isFailure: Schema.Boolean, result: Schema.Json }),
-  error: AskError,
-  idempotencyKey,
+const ApproveBesideAgent = defineWorkflow({
+  name: "ApproveBesideAgent",
+  description: "Waits while an agent works",
+  input: TestInput,
+  output: BashAnswer,
+  errors: Agent.AskError,
+  sameWork,
+  run: approveBesideAgent,
 });
 
 /** Its agent calls `read`, `send` and `put`, then answers with the result of `send`. */
-export const UseAgent = Workflow.make("UseAgent", {
-  payload: input,
-  success: Schema.Struct({ isFailure: Schema.Boolean, result: Schema.String }),
-  error: AskError,
-  idempotencyKey,
+const UseAgent = defineWorkflow({
+  name: "UseAgent",
+  description: "Asks an agent",
+  input: TestInput,
+  output: SentAnswer,
+  errors: Agent.AskError,
+  sameWork,
+  run: useAgent,
 });
 
 /** Asks for a model, but sends no request to it. */
-export const ShowModel = Workflow.make("ShowModel", {
-  payload: input,
-  success: Schema.Struct({ worker: ProcessWorkerId }),
-  idempotencyKey,
+const ShowModel = defineWorkflow({
+  name: "ShowModel",
+  description: "Asks for a model",
+  input: TestInput,
+  output: WorkerAnswer,
+  sameWork,
+  run: () =>
+    step({
+      name: "show-model",
+      success: WorkerAnswer,
+      execute: Effect.gen(function* () {
+        const models = yield* Models;
+        yield* models.languageModel({
+          model: "model-a",
+          thinking: "medium",
+          promptCache: "short",
+          sessionId: "show",
+        });
+
+        const { id } = yield* ProcessWorker;
+        return { worker: id };
+      }).pipe(Effect.orDie),
+    }),
 });
 
 /** Waits three seconds without a process. */
-export const Sleep = Workflow.make("Sleep", { payload: input, idempotencyKey });
+const Sleep = defineWorkflow({
+  name: "Sleep",
+  description: "Waits for a timer",
+  input: TestInput,
+  output: Schema.Void,
+  sameWork,
+  run: () =>
+    DurableClock.sleep({
+      name: "wait",
+      duration: "3 seconds",
+      inMemoryThreshold: 0,
+    }),
+});
 
 /** Waits for two approvals that have the same name by mistake. */
-export const ApproveTwice = Workflow.make("ApproveTwice", {
-  payload: input,
-  idempotencyKey,
+const ApproveTwice = defineWorkflow({
+  name: "ApproveTwice",
+  description: "Uses the name of an approval twice",
+  input: TestInput,
+  output: Schema.Void,
+  sameWork,
+  run: ({ log }) =>
+    Effect.gen(function* () {
+      yield* waitForApproval("merge");
+      yield* waitForApproval("merge");
+      write(log, "approved twice");
+    }),
 });
 
-export const Fail = Workflow.make("Fail", {
-  payload: input,
-  error: Schema.String,
-  idempotencyKey,
+const Fail = defineWorkflow({
+  name: "Fail",
+  description: "Fails",
+  input: TestInput,
+  output: Schema.Void,
+  errors: Schema.String,
+  sameWork,
+  run: () => Effect.fail("the checks failed"),
 });
+
+export const workflows: ReadonlyArray<DefinedWorkflow> = [
+  Approve,
+  ApproveBesideStep,
+  Crash,
+  Background,
+  Progress,
+  UseVm,
+  LoseVm,
+  UseBash,
+  ApproveBesideAgent,
+  UseAgent,
+  ShowModel,
+  Sleep,
+  ApproveTwice,
+  Fail,
+];

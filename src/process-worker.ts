@@ -16,7 +16,7 @@ import { ProcessWorker, ProcessWorkerId } from "./process-worker-service.ts";
 import { insertEvent, logEventsLayer, RunEvents } from "./run-events.ts";
 import { RunVms } from "./vm/run-vms.ts";
 import { VmSettings } from "./vm/settings.ts";
-import type { RunnableWorkflow, RunOutcome } from "./workflow.ts";
+import type { DefinedWorkflow, RunOutcome } from "./workflow.ts";
 
 /** Another worker still has the run. */
 export const EXIT_LOCKED = 3;
@@ -113,7 +113,7 @@ const StoredRun = Schema.Struct({
 });
 
 export function runProcessWorker(
-  workflows: ReadonlyArray<RunnableWorkflow>,
+  workflows: ReadonlyArray<DefinedWorkflow>,
   options: {
     readonly storage?: typeof messageStorageLayer;
     readonly models?: Layer.Layer<Models, Config.ConfigError>;
@@ -135,9 +135,11 @@ export function runProcessWorker(
       yield* sql`SELECT workflow, input FROM runs WHERE id = ${runId}`;
     const run = yield* Schema.decodeUnknownEffect(StoredRun)(row);
 
-    const workflow = workflows.find(({ name }) => name === run.workflow);
-    if (workflow === undefined)
+    const defined = workflows.find(({ name }) => name === run.workflow);
+    if (defined === undefined)
       return yield* Effect.die(`The worker has no workflow "${run.workflow}"`);
+
+    const workflow = defined.runnable(run.workflow);
 
     const outcome = yield* Effect.gen(function* () {
       yield* workflow.start(runId, run.input);

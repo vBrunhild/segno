@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ModelSettings } from "../../agent/settings.ts";
 import { CostLimit, RequestId } from "../../api.ts";
-import { makeRegistry, registerWorkflow } from "../../registry.ts";
+import { makeRegistry } from "../../registry.ts";
 import { processWorkersLayer } from "../../server/process-workers.ts";
 import { apiLayer } from "../../server/server.ts";
 import { deleteUnusedDisks } from "../../server/vm-cleanup.ts";
@@ -27,9 +27,7 @@ if (model === undefined || image === undefined)
 const TOKEN = "a-token-for-the-tests";
 const SOCKET = "/run/segno-vmd/vmd.sock";
 
-const registry = makeRegistry([
-  registerWorkflow(RepairScript, "Repairs a script"),
-]);
+const registry = makeRegistry([RepairScript]);
 
 const check = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

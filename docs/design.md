@@ -85,28 +85,31 @@ The answer is a saved step. It contains the confidence and the model that decide
 
 Workflows use Effect and its `effect/workflow` module. The type `Effect<Success, Error, Requirements>` declares the output, the expected errors and the dependencies.
 
-This example shows the intended style. `Resource` and `Agent` are parts of Segno that do not exist yet. `implementWorkflow`, `step` and `waitForApproval` are in `src/workflow.ts`.
+This example shows the intended style. `Resource` does not exist yet. The other names of Segno are in `src/index.ts`.
 
 ```ts
-const FixIssue = Workflow.make("FixIssue", {
-  payload: { repo: Schema.String, issue: Schema.Finite },
-  success: PullRequest,
-  error: Schema.Union([ChecksFailed, ReviewRejected]),
-  idempotencyKey: ({ repo, issue }) => `${repo}#${issue}`,
+export default defineWorkflow({
+  name: "FixIssue",
+  description: "Fixes an issue of a repository and opens a pull request",
+  input: Schema.Struct({ repo: Schema.String, issue: Schema.Finite }),
+  output: PullRequest,
+  errors: Schema.Union([ChecksFailed, ReviewRejected]),
+  sameWork: ({ repo, issue }) => `${repo}#${issue}`,
+  costLimit: 10,
+
+  run: Effect.fn(function* (input) {
+    const checkout = yield* Resource.acquire(Checkout, { repo: input.repo });
+    const fixer = yield* Fixer.start({ checkout, model: "large-model" });
+    const fix = yield* fixer.ask({ name: "fix", prompt: fixBrief(input) });
+    yield* runChecks(checkout);
+
+    const copy = yield* Resource.acquire(Checkout, { repo: input.repo, commit: fix.commit });
+    const reviewer = yield* Reviewer.start({ checkout: copy, model: "small-model" });
+    yield* reviewer.ask({ name: "review", prompt: reviewBrief(fix) });
+    yield* waitForApproval("open-pull-request");
+    return yield* openPullRequest(checkout);
+  }),
 });
-
-const FixIssueLive = implementWorkflow(FixIssue, Effect.fn(function* (input) {
-  const checkout = yield* Resource.acquire(Checkout, { repo: input.repo });
-  const fixer = yield* Fixer.start({ checkout, model: "large-model" });
-  const fix = yield* fixer.ask({ name: "fix", prompt: fixBrief(input) });
-  yield* runChecks(checkout);
-
-  const copy = yield* Resource.acquire(Checkout, { repo: input.repo, commit: fix.commit });
-  const reviewer = yield* Reviewer.start({ checkout: copy, model: "small-model" });
-  yield* reviewer.ask({ name: "review", prompt: reviewBrief(fix) });
-  yield* waitForApproval("open-pull-request");
-  return yield* openPullRequest(checkout);
-}));
 ```
 
 A workflow does not need a directory. For example, a workflow can read a calendar and send a summary by email.

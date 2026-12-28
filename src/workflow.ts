@@ -14,12 +14,12 @@ import { SqlClient } from "effect/sql";
 import {
   Activity,
   DurableDeferred,
-  type Workflow,
+  Workflow,
   WorkflowEngine,
 } from "effect/workflow";
 import type { Models } from "./agent/models.ts";
 import type { RunBudget } from "./agent/run-budget.ts";
-import { RunId } from "./api.ts";
+import { CostLimit, InvalidInput, RunId } from "./api.ts";
 import { shardGroupOfRun } from "./engine.ts";
 import { type ProcessWorker, retryOrStop } from "./process-worker-service.ts";
 import { insertEvent, RunEvents } from "./run-events.ts";
@@ -134,32 +134,105 @@ export type RunnableWorkflow = {
   ) => Effect.Effect<RunOutcome, never, WorkflowEngine.WorkflowEngine>;
 };
 
+/** What the code of a workflow can use. */
+export type WorkflowServices =
+  | WorkflowEngine.WorkflowEngine
+  | WorkflowEngine.WorkflowInstance
+  | SqlClient.SqlClient
+  | RunVms
+  | Models
+  | RunBudget
+  | RunEvents
+  | ProcessWorker
+  | Scope.Scope;
+
+export type DefinedWorkflow = {
+  readonly name: string;
+  readonly description: string;
+
+  /** Undefined if the workflow uses the default limit of the server. */
+  readonly costLimit: CostLimit | undefined;
+
+  /** Validates the input and returns the key that identifies the work. */
+  readonly workKey: (input: Schema.Json) => Effect.Effect<string, InvalidInput>;
+
+  /** The server sends messages to a run under the full name, so the worker must use it too. */
+  readonly runnable: (fullName: string) => RunnableWorkflow;
+};
+
 type Plain = {
   readonly DecodingServices: never;
   readonly EncodingServices: never;
 };
 
-export function implementWorkflow<
-  Payload extends Workflow.AnyStructSchema & Plain,
-  Success extends Schema.Top & Plain,
-  Error extends Schema.Top & Plain,
+/** Throws if the cost limit is not valid. */
+export function defineWorkflow<
+  Input extends Workflow.AnyStructSchema & Plain,
+  Output extends Schema.Top & Plain,
+  Errors extends Schema.Top & Plain = Schema.Never,
+>(options: {
+  readonly name: string;
+
+  /** People and agents choose a workflow by its description. */
+  readonly description: string;
+
+  readonly input: Input;
+  readonly output: Output;
+  readonly errors?: Errors;
+
+  /** Two inputs with the same result are the same work, which Segno does only once. */
+  readonly sameWork: (input: Input["Type"]) => string;
+
+  /** In dollars, for each run. */
+  readonly costLimit?: number;
+
+  readonly run: (
+    input: Input["Type"],
+  ) => Effect.Effect<Output["Type"], Errors["Type"], WorkflowServices>;
+}): DefinedWorkflow {
+  const { name, description, input, output, errors, sameWork, run } = options;
+  const decodeInput = Schema.decodeUnknownEffect(Schema.toCodecJson(input));
+
+  return {
+    name,
+    description,
+    costLimit:
+      options.costLimit === undefined
+        ? undefined
+        : CostLimit.make(options.costLimit),
+
+    workKey: (json) =>
+      decodeInput(json).pipe(
+        Effect.map((decoded) => sameWork(decoded)),
+        Effect.mapError(
+          (error) =>
+            new InvalidInput({ workflow: name, reason: error.message }),
+        ),
+      ),
+
+    runnable: (fullName) => {
+      // TypeScript cannot resolve the conditional type of the payload for a generic schema.
+      const definition = Workflow.make(fullName, {
+        payload: input,
+        success: output,
+        error: errors,
+        idempotencyKey: sameWork,
+      }) as unknown as Workflow.Workflow<string, Input, Output, Errors>;
+
+      return makeRunnable(definition, run);
+    },
+  };
+}
+
+function makeRunnable<
+  Input extends Workflow.AnyStructSchema & Plain,
+  Output extends Schema.Top & Plain,
+  Errors extends Schema.Top & Plain,
 >(
-  definition: Workflow.Workflow<string, Payload, Success, Error>,
-  execute: (
-    input: Payload["Type"],
-  ) => Effect.Effect<
-    Success["Type"],
-    Error["Type"],
-    | WorkflowEngine.WorkflowEngine
-    | WorkflowEngine.WorkflowInstance
-    | SqlClient.SqlClient
-    | RunVms
-    | Models
-    | RunBudget
-    | RunEvents
-    | ProcessWorker
-    | Scope.Scope
-  >,
+  definition: Workflow.Workflow<string, Input, Output, Errors>,
+  run: (
+    input: Input["Type"],
+  ) => Effect.Effect<Output["Type"], Errors["Type"], WorkflowServices>,
 ): RunnableWorkflow {
   const workflow = definition.annotate(
     ClusterSchema.ShardGroup,
@@ -175,7 +248,7 @@ export function implementWorkflow<
 
   return {
     name: definition._tag,
-    layer: workflow.toLayer((input) => execute(input)),
+    layer: workflow.toLayer((input) => run(input)),
 
     start: Effect.fn("RunnableWorkflow.start")(function* (runId, input) {
       const engine = yield* WorkflowEngine.WorkflowEngine;

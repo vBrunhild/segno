@@ -9,31 +9,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelSettings } from "../agent/settings.ts";
 import { CostLimit, RequestId, type Run, RunId } from "../api.ts";
-import { makeRegistry, registerWorkflow } from "../registry.ts";
+import { makeRegistry } from "../registry.ts";
 import { connect } from "../testing/client.ts";
 import { startGuestProgram } from "../testing/guest.ts";
 import { startPostgres } from "../testing/postgres.ts";
 import { startFakeVmd } from "../testing/vmd.ts";
 import type { VmSettings } from "../vm/settings.ts";
 import { ImageId, VmId } from "../vm/vmd.ts";
-import {
-  Approve,
-  ApproveTwice,
-  ApproveBesideAgent,
-  ApproveBesideStep,
-  Background,
-  Crash,
-  Fail,
-  LoseVm,
-  UseBash,
-  Progress,
-  readLog,
-  ShowModel,
-  Sleep,
-  type TestInput,
-  UseAgent,
-  UseVm,
-} from "../testing/workflows.ts";
+import { readLog, type TestInput, workflows } from "../testing/workflows.ts";
 import { apiLayer } from "./server.ts";
 import { processWorkersLayer } from "./process-workers.ts";
 
@@ -44,29 +27,9 @@ const PROCESS_WORKER = [
   join(import.meta.dir, "../testing/process-worker.ts"),
 ];
 
-const MODELS_WORKER = [
-  process.execPath,
-  join(import.meta.dir, "../testing/models-worker.ts"),
-];
-
 const TEST_IMAGE = ImageId.make(`sha256:${"a".repeat(64)}`);
 
-const registry = makeRegistry([
-  registerWorkflow(Approve, "Waits for an approval"),
-  registerWorkflow(Crash, "Crashes"),
-  registerWorkflow(Background, "Leaves a command behind"),
-  registerWorkflow(Progress, "Crashes between saved steps"),
-  registerWorkflow(Fail, "Fails"),
-  registerWorkflow(UseVm, "Uses a VM"),
-  registerWorkflow(LoseVm, "Loses its VM"),
-  registerWorkflow(UseBash, "Runs a command of an agent"),
-  registerWorkflow(ApproveBesideAgent, "Waits while an agent works"),
-  registerWorkflow(ApproveBesideStep, "Waits while a step works"),
-  registerWorkflow(UseAgent, "Asks an agent"),
-  registerWorkflow(ShowModel, "Asks for a model"),
-  registerWorkflow(Sleep, "Waits for a timer"),
-  registerWorkflow(ApproveTwice, "Uses the name of an approval twice"),
-]);
+const registry = makeRegistry(workflows);
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let logs: string;
@@ -83,14 +46,12 @@ afterAll(async () => {
 async function withProcessWorkers<A, E>(
   body: Effect.Effect<A, E, HttpClient.HttpClient | SqlClient.SqlClient>,
   options: {
-    readonly command?: ReadonlyArray<string>;
     readonly vms?: VmSettings;
     readonly models?: ModelSettings;
     readonly costLimit?: CostLimit;
   } = {},
 ): Promise<A> {
   const {
-    command = PROCESS_WORKER,
     vms = { socket: "/nonexistent", images: {} },
     models = { radiusApiKey: Option.none() },
     costLimit = CostLimit.make(5),
@@ -100,7 +61,7 @@ async function withProcessWorkers<A, E>(
   const databaseUrl = Redacted.make(url);
 
   const layer = processWorkersLayer({
-    command,
+    command: PROCESS_WORKER,
     databaseUrl,
     vms,
     models,
@@ -678,7 +639,6 @@ test("a workflow can use the models and the ID of its worker", async () => {
       return yield* Effect.forEach(runs, ({ id }) => waitFor(id, ...ended));
     }),
     {
-      command: MODELS_WORKER,
       models: { radiusApiKey: Option.some(Redacted.make("key")) },
     },
   );
@@ -703,7 +663,6 @@ test("a worker does not read the .env file of the server", async () => {
 
         return yield* waitFor(id, ...ended);
       }),
-      { command: MODELS_WORKER },
     );
 
     expect(run.status).toBe("failed");

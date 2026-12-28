@@ -17,7 +17,8 @@ import {
   type UnknownWorkflow,
 } from "../api.ts";
 import { selectNextTimer, selectStepReplies } from "../engine.ts";
-import type { RegisteredWorkflow, Registry } from "../registry.ts";
+import type { Registry } from "../registry.ts";
+import type { DefinedWorkflow } from "../workflow.ts";
 import { insertEvent } from "../run-events.ts";
 import { conversationOf } from "./conversations.ts";
 import { sendApproval, sendCancel, sendLimitChanged } from "./messages.ts";
@@ -122,7 +123,7 @@ export class Runs extends Context.Service<
 
         const save = Effect.fn("Runs.save")(function* (
           submission: Submission,
-          { name: workflow, costLimit }: RegisteredWorkflow,
+          { name: workflow, costLimit }: DefinedWorkflow,
           workKey: string,
         ) {
           // Submissions for the same work wait for each other, so only one of them starts a run.
