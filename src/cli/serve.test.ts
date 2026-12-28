@@ -96,7 +96,11 @@ test("a server that cannot start names the setting to check", async () => {
     port: 0,
     fetch: () => new Response(),
   });
-  const valid = { SEGNO_TOKEN: TOKEN, SEGNO_DATABASE_URL: url };
+  const valid = {
+    SEGNO_TOKEN: TOKEN,
+    SEGNO_DATABASE_URL: url,
+    SEGNO_PORT: "0",
+  };
 
   for (const [env, setting] of [
     [{ SEGNO_DATABASE_URL: url }, "SEGNO_TOKEN"],

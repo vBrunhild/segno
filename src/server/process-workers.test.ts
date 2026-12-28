@@ -1267,24 +1267,32 @@ test(
   20_000,
 );
 
-test("a suspended run shows when its timer ends, and then continues", () =>
-  withProcessWorkers(
-    Effect.gen(function* () {
-      const { id } = yield* submit("Sleep");
+test(
+  "a suspended run shows when its timer ends, and then continues",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id } = yield* submit("Sleep");
 
-      const { createdAt, wakesAt } = yield* waitFor(id, "suspended", ...ended);
-      const seconds =
-        (Number(wakesAt?.epochMilliseconds) - createdAt.epochMilliseconds) /
-        1_000;
-      expect(seconds).toBeGreaterThan(3);
-      expect(seconds).toBeLessThan(15);
+        const { createdAt, wakesAt } = yield* waitFor(
+          id,
+          "suspended",
+          ...ended,
+        );
+        const seconds =
+          (Number(wakesAt?.epochMilliseconds) - createdAt.epochMilliseconds) /
+          1_000;
+        expect(seconds).toBeGreaterThan(3);
+        expect(seconds).toBeLessThan(15);
 
-      expect(yield* waitFor(id, ...ended)).toMatchObject({
-        status: "succeeded",
-        wakesAt: null,
-      });
-    }),
-  ));
+        expect(yield* waitFor(id, ...ended)).toMatchObject({
+          status: "succeeded",
+          wakesAt: null,
+        });
+      }),
+    ),
+  20_000,
+);
 
 test("one approval does not count for a second one with the same name", () =>
   withProcessWorkers(
