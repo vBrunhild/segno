@@ -1,0 +1,22 @@
+# The database of "bun run dev". The settings are in dev.env.
+name: segno-dev
+
+services:
+  postgres:
+    # ParadeDB is Postgres with extensions for text search, vectors and analytics.
+    image: docker.io/paradedb/paradedb:0.28.4-pg17
+    environment:
+      POSTGRES_USER: segno
+      POSTGRES_PASSWORD: segno
+    ports:
+      - 127.0.0.1:${SEGNO_DEV_POSTGRES_PORT}:5432
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      # During the setup of a new database, Postgres does not listen on this address.
+      test: pg_isready --username segno --host 127.0.0.1
+      interval: 1s
+      retries: 30
+
+volumes:
+  postgres:

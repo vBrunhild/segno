@@ -4,6 +4,9 @@
   "type": "module",
   "scripts": {
     "check": "vp check",
+    "dev": "docker compose --env-file dev.env up --detach --wait && bun --env-file=dev.env src/cli/main.ts serve",
+    "dev:segno": "bun --env-file=dev.env src/cli/main.ts",
+    "dev:stop": "docker compose --env-file dev.env down",
     "fix": "vp check --fix",
     "prepare": "effect-tsgo patch --typescript --oxlint --tsrs"
   },

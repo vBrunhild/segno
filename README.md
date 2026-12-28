@@ -143,4 +143,29 @@ bun test src
 
 `bun run fix` formats the code. `nix flake check` tests the package with real virtual machines. The [design](docs/design.md) explains how Segno works, and the [coding guidelines](docs/coding.md) how to change it.
 
+### Test a change
+
+You can test a change while the installed Segno runs. This starts Postgres in a container and the server from the source, on port 4748:
+
+```bash
+bun run dev
+```
+
+It has its own database and its own workflow repositories. Link a repository, and then use the commands of Segno through `dev:segno`:
+
+```bash
+mkdir -p .dev/segno/repositories
+ln -s <path of your repository> .dev/segno/repositories/
+bun run dev:segno try <repository>/<Name> '<input as JSON>'
+bun run dev:segno board
+```
+
+Restart `bun run dev` after a change of the source. `bun run dev:stop` stops the database and keeps its data.
+
+- The settings are in [dev.env](dev.env). A variable of the shell has priority.
+- The server has no API key, so agents cannot spend money. To use real models, start it with `SEGNO_RADIUS_API_KEY`.
+- Virtual machines come from the installed `segno-vmd` and count towards its limit. Give the names of the images in `SEGNO_VM_IMAGES`.
+
+## License
+
 Segno has the [MIT license](LICENSE). It uses adapted text of [acp-kernel](https://github.com/ranxianglei/acp-kernel) and [billion-context](https://github.com/ranxianglei/billion-context), see [the third-party notices](THIRD_PARTY_NOTICES.md).

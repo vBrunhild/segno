@@ -24,6 +24,9 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .envrc
 .direnv/
 
+# data of "bun run dev"
+.dev
+
 # caches
 .eslintcache
 .cache
