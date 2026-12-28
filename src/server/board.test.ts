@@ -302,14 +302,14 @@ test("the list shows what a run waits for", () =>
       yield* sql`INSERT INTO model_requests (id, run_id, step, cost) VALUES (${crypto.randomUUID()}, ${second.id}, 'a', 5)`;
 
       const view = yield* openBoard(url);
-      yield* waitForText(view, "Waits for approval: merge");
-      yield* waitForText(view, "Reached its cost limit");
+      yield* waitForText(view, "Approval: merge");
+      yield* waitForText(view, "A higher cost limit");
 
       yield* sql`UPDATE runs SET status = 'failed', ended_at = now()`;
       yield* waitForText(view, "failed");
       const text = yield* evaluate<string>(view, "document.body.innerText");
-      expect(text).not.toContain("Waits for approval");
-      expect(text).not.toContain("Reached its cost limit");
+      expect(text).not.toContain("Approval:");
+      expect(text).not.toContain("A higher cost limit");
       expect(text).toContain("$5.00");
     }),
   ));
@@ -469,6 +469,75 @@ const waitForNoDialog = (view: Bun.WebView) =>
     }),
     Effect.timeout("10 seconds"),
   );
+
+const dialogFacts = (view: Bun.WebView) =>
+  evaluate<ReadonlyArray<string>>(
+    view,
+    "[...document.querySelectorAll('dialog dt')].map((name) => name.textContent + ': ' + name.nextElementSibling.textContent)",
+  );
+
+test("a confirmation shows only facts from Segno", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { run, view } = yield* openRunningRun(url);
+      yield* sql`INSERT INTO approvals (run_id, name) VALUES (${run.id}, 'merge')`;
+      yield* insertEvent(run.id, stepEnded("build", "text of an agent"));
+      yield* waitForText(view, "text of an agent");
+      yield* waitForText(view, "Approve merge");
+
+      const facts = [
+        "Workflow: First",
+        `Run: ${run.id}`,
+        "Status: running",
+        "Cost: $0.00",
+        "Limit: $5.00",
+      ];
+      for (const [title, more] of [
+        ["Approve merge", ["Approval: merge"]],
+        ["Raise the cost limit", []],
+        ["Cancel the run", []],
+      ] as const) {
+        yield* clickButton(view, title, ".actions");
+        expect(yield* dialogFacts(view)).toEqual([...facts, ...more]);
+        expect(yield* dialogText(view)).not.toContain("text of an agent");
+
+        yield* clickButton(view, "Back", "dialog");
+        yield* waitForNoDialog(view);
+      }
+    }),
+  ));
+
+test("an open confirmation follows the run and never lowers the limit", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      const { run, view } = yield* openRunningRun(url);
+      yield* clickButton(view, "Raise the cost limit", ".actions");
+      yield* Effect.promise(async () => {
+        await view.click("dialog input");
+        await view.type("10");
+      });
+
+      yield* client.runs.setCostLimit({
+        params: { id: run.id },
+        payload: { costLimit: CostLimit.make(20) },
+      });
+      yield* dialogFacts(view).pipe(
+        Effect.repeat({
+          until: (facts) => facts.includes("Limit: $20.00"),
+          schedule: Schedule.spaced("50 millis"),
+        }),
+        Effect.timeout("10 seconds"),
+      );
+      yield* clickButton(view, "Raise the cost limit", "dialog");
+      yield* Effect.sleep("500 millis");
+
+      expect(yield* dialogText(view)).not.toBeNull();
+      const { costLimit } = yield* client.runs.get({ params: { id: run.id } });
+      expect(Number(costLimit)).toBe(20);
+    }),
+  ));
 
 test("the owner approves from the page after a confirmation", () =>
   withBoard((url) =>

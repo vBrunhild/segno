@@ -1,6 +1,6 @@
 /** The buttons that change a run. Each one asks for a confirmation that shows only facts from Segno. */
 import type { Run } from "../api.ts";
-import { element, keyedList, setText } from "./dom.ts";
+import { element, keyedList, makeFacts, setText } from "./dom.ts";
 import { formatCost, formatDollars } from "./format.ts";
 import type { PageContext } from "./main.ts";
 import type { Answer } from "./requests.ts";
@@ -63,39 +63,54 @@ function problemOf({ _tag }: Answer<void>) {
   }
 }
 
-function makeLimitInput(run: ShownRun) {
+function makeLimitInput() {
   const input = element("input");
   input.type = "number";
   input.step = "any";
   input.required = true;
 
+  let lowest = 0;
   const check = () =>
     input.setCustomValidity(
-      input.valueAsNumber > run.costLimit
+      input.valueAsNumber > lowest
         ? ""
-        : `Enter more than ${formatDollars(run.costLimit)}`,
+        : `Enter more than ${formatDollars(lowest)}`,
     );
   input.addEventListener("input", check);
-  check();
 
-  return input;
+  return {
+    element: input,
+    update: ({ costLimit, cost }: ShownRun) => {
+      // A run stays suspended while its cost is not below its limit.
+      lowest = Math.max(costLimit, cost);
+      check();
+    },
+  };
+}
+
+interface Confirmation {
+  readonly update: (run: ShownRun) => void;
 }
 
 function openConfirmation(
   { main, send }: PageContext,
   run: ShownRun,
   action: Action,
-) {
-  const facts = [
-    ["Workflow", run.workflow],
-    ["Run", run.id],
-    ["Status", run.status],
-    ["Cost", formatCost(run)],
-    ["Limit", formatDollars(run.costLimit)],
-    ...action.facts,
-  ] as const;
+): Confirmation {
+  const facts = makeFacts();
+  const limit = action.key === LIMIT ? makeLimitInput() : undefined;
 
-  const limit = action.key === LIMIT ? makeLimitInput(run) : undefined;
+  const update = (current: ShownRun) => {
+    facts.set("Workflow", current.workflow);
+    facts.set("Run", current.id);
+    facts.set("Status", current.status);
+    facts.set("Cost", formatCost(current));
+    facts.set("Limit", formatDollars(current.costLimit));
+    limit?.update(current);
+  };
+  update(run);
+  for (const [name, value] of action.facts) facts.set(name, value);
+
   const problem = element("p");
   problem.className = "problem";
   const back = element("button", "Back");
@@ -105,17 +120,11 @@ function openConfirmation(
   const form = element(
     "form",
     element("h2", action.title),
-    element(
-      "dl",
-      ...facts.flatMap(([name, value]) => [
-        element("dt", name),
-        element("dd", value),
-      ]),
-    ),
+    facts.element,
     element("p", action.explanation),
     ...(limit === undefined
       ? []
-      : [element("label", "New limit in dollars", limit)]),
+      : [element("label", "New limit in dollars", limit.element)]),
     problem,
     back,
     confirm,
@@ -131,7 +140,7 @@ function openConfirmation(
     const payload =
       limit === undefined
         ? (action.payload ?? {})
-        : { costLimit: limit.valueAsNumber };
+        : { costLimit: limit.element.valueAsNumber };
     const answer = await send(`/runs/${run.id}/${action.path}`, payload);
 
     if (answer._tag === "Success") {
@@ -144,11 +153,14 @@ function openConfirmation(
 
   main.append(dialog);
   dialog.showModal();
+
+  return { update };
 }
 
 /** Hidden after the end of the run. */
 export function makeActions(context: PageContext, first: ShownRun) {
   let run = first;
+  let confirmation: Confirmation | undefined;
   const buttons = element("div");
   buttons.className = "actions";
 
@@ -156,9 +168,9 @@ export function makeActions(context: PageContext, first: ShownRun) {
     keyOf: ({ key }) => key,
     makeRow: (action) => {
       const button = element("button", action.title);
-      button.addEventListener("click", () =>
-        openConfirmation(context, run, action),
-      );
+      button.addEventListener("click", () => {
+        confirmation = openConfirmation(context, run, action);
+      });
 
       return { element: button, update: () => {} };
     },
@@ -168,6 +180,7 @@ export function makeActions(context: PageContext, first: ShownRun) {
     element: buttons,
     update: (current: ShownRun) => {
       run = current;
+      confirmation?.update(run);
       buttons.hidden = run.endedAt !== null;
       updateButtons(actionsFor(run));
     },

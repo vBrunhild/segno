@@ -65,3 +65,24 @@ export function keyedList<Item>(
     }
   };
 }
+
+/** A list of names with values that can change. */
+export function makeFacts() {
+  const list = element("dl");
+  const values = new Map<string, HTMLElement>();
+
+  return {
+    element: list,
+    set: (name: string, text: string) => {
+      const known = values.get(name);
+      if (known !== undefined) {
+        setText(known, text);
+        return;
+      }
+
+      const value = element("dd", text);
+      values.set(name, value);
+      list.append(element("dt", name), value);
+    },
+  };
+}

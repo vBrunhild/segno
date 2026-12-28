@@ -29,11 +29,11 @@ export function formatDuration(start: string, end: string | null) {
 
 export function formatWaits(run: typeof RunSummary.Encoded) {
   const approvals = run.pendingApprovals.map(
-    (approval) => `Waits for approval: ${approval}`,
+    (approval) => `Approval: ${approval}`,
   );
   const isAtLimit = run.endedAt === null && run.cost >= run.costLimit;
 
-  return [...approvals, ...(isAtLimit ? ["Reached its cost limit"] : [])].join(
+  return [...approvals, ...(isAtLimit ? ["A higher cost limit"] : [])].join(
     "\n",
   );
 }

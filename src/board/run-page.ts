@@ -1,7 +1,14 @@
 import type { Run, SavedRunEvent } from "../api.ts";
 import { makeActions } from "./actions.ts";
 import { makeConversations } from "./conversations.ts";
-import { element, keyedList, link, type Row, setText } from "./dom.ts";
+import {
+  element,
+  keyedList,
+  link,
+  makeFacts,
+  type Row,
+  setText,
+} from "./dom.ts";
 import {
   formatCost,
   formatDollars,
@@ -26,26 +33,6 @@ const UPDATE_EVERY = 1_000;
 
 /** The API returns at most this number of events. */
 const MOST_EVENTS = 1_000;
-
-function makeFacts() {
-  const list = element("dl");
-  const values = new Map<string, HTMLElement>();
-
-  return {
-    element: list,
-    set: (name: string, text: string) => {
-      const known = values.get(name);
-      if (known !== undefined) {
-        setText(known, text);
-        return;
-      }
-
-      const value = element("dd", text);
-      values.set(name, value);
-      list.append(element("dt", name), value);
-    },
-  };
-}
 
 function makeActivityRow(activity: Activity): Row<Activity> {
   const state = element("td");

@@ -28,10 +28,19 @@ import type { RunVms } from "./vm/run-vms.ts";
 export const approvalSignal = (name: string) =>
   DurableDeferred.make(`approval/${name}`);
 
-/** Suspends the run until a person approves. The name is unique in the workflow. */
+export const isApprovalName = (name: string) => /^[\w .-]{1,60}$/.test(name);
+
+/**
+ * Suspends the run until a person approves. The name is unique in the workflow, and has at most
+ * 60 letters, digits, spaces, dots, dashes and underscores. The person decides from the name, so
+ * never put text from an agent in it.
+ */
 export const waitForApproval = Effect.fn("waitForApproval")(function* (
   name: string,
 ) {
+  if (!isApprovalName(name))
+    return yield* Effect.die(`"${name}" is not a valid approval name`);
+
   const { executionId } = yield* WorkflowEngine.WorkflowInstance;
   const runId = RunId.make(executionId);
   const sql = yield* SqlClient.SqlClient;
