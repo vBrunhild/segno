@@ -14,6 +14,7 @@ import { Activity, DurableDeferred, WorkflowEngine } from "effect/workflow";
 import { createHash } from "node:crypto";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
 import { RunEvents } from "../run-events.ts";
+import { claimName } from "../used-names.ts";
 import { BASH, bashFor, type Checkout, withRestartNote } from "./bash.ts";
 import { compactionTools, makeTranscript } from "./compaction.ts";
 import {
@@ -520,6 +521,8 @@ export function make<
       name: string,
       prompt: string,
     ) {
+      yield* claimName(`request "${name}" to the agent "${agent}"`);
+
       const { executionId } = yield* WorkflowEngine.WorkflowInstance;
       sessionId ??= createHash("sha256")
         .update(`${executionId}/${agent}/${name}`)

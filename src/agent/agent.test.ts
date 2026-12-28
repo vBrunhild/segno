@@ -775,6 +775,16 @@ function runThroughGate(
   );
 }
 
+test("two conversations cannot use the same agent and request name", async () => {
+  const models = scripted({ calls: [answer(1)] });
+  const askAgain = Effect.andThen(askOnce, askOnce);
+
+  await expect(run(models.layer, askAgain)).rejects.toThrow(
+    'The workflow used the request "first" to the agent "helper" twice',
+  );
+  expect(models.requests).toHaveLength(1);
+});
+
 test("a resumed run repeats no saved request or tool", async () => {
   const looks: Array<string> = [];
   const models = scripted(
