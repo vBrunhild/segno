@@ -4,13 +4,16 @@ import type { HttpClientError, HttpServerError } from "effect/http";
 import type { Migrator, SqlError } from "effect/sql";
 import type {
   BundleFailed,
+  InvalidInput,
   RunEnded,
   RunNotFound,
   Unauthorized,
+  UnknownWorkflow,
 } from "../api.ts";
 import type { BuildFailed } from "../build-workflow.ts";
 import type { TypesWrong } from "./check-workflow.ts";
 import type { KeyringFailed } from "./keyring.ts";
+import type { NameNotUnique } from "./start-runs.ts";
 
 type ExpectedError =
   | BuildFailed
@@ -25,6 +28,9 @@ type ExpectedError =
   | HttpClientError.HttpClientError
   | Schema.SchemaError
   | Unauthorized
+  | UnknownWorkflow
+  | NameNotUnique
+  | InvalidInput
   | RunNotFound
   | RunEnded;
 
@@ -72,6 +78,15 @@ function messageOf(error: ExpectedError): string {
 
     case "Unauthorized":
       return "The server refused the token. SEGNO_TOKEN in the environment or the keyring is not the token of the server. If you changed the token, start the server again.";
+
+    case "UnknownWorkflow":
+      return `No live workflow has the name ${error.workflow}. Run "segno deploy ${error.workflow}" first.`;
+
+    case "NameNotUnique":
+      return `Several workflows have the name ${error.shortName}. Use one of these names:\n${error.workflows.join("\n")}`;
+
+    case "InvalidInput":
+      return `${error.workflow} does not accept this input: ${error.reason}`;
 
     case "RunNotFound":
       return `No run has the ID ${error.id}`;

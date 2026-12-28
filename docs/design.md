@@ -515,6 +515,20 @@ The user starts the server with `segno serve`. If Postgres is not available, the
 
 The server has an HTTP API with JSON, built with `effect/http-api`. The CLI uses the typed client from the same definition. HTTP over a port also works when the server runs in a container.
 
+| Command | Result |
+| --- | --- |
+| `segno setup` | Saves the secrets in the keyring |
+| `segno serve` | Starts the server |
+| `segno check <name>` | Finds errors in a workflow without a run |
+| `segno try <name> <input>` | Starts a trial with code that is not live |
+| `segno deploy <name>` | Makes a workflow live |
+| `segno submit <name> <input>` | Starts a run of a live workflow. With `--again`, it also repeats work that is done |
+| `segno board` | Opens the live board in the browser |
+| `segno status [id]` | Shows one run, or the runs in progress and the last ended runs |
+| `segno cancel <id>` | Cancels a run |
+
+`segno deploy` refuses a workflow with type errors. `segno try` does not check types, so that an author can test early. There is no command to approve a run or to change its cost limit, because the owner does this on the live board.
+
 ### Settings
 
 Three settings are secrets: `SEGNO_TOKEN`, `SEGNO_DATABASE_URL` and `SEGNO_RADIUS_API_KEY`. `segno setup` saves them in the keyring of the desktop, and all commands read them from there. It creates the token itself. A second `segno setup` can change one secret and keeps the others. Segno never writes a secret to a plain file.

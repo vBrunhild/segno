@@ -1,7 +1,7 @@
 /** The program `segno`. */
 import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { Console, Effect, Layer, Option } from "effect";
-import { Argument, Command } from "effect/cli";
+import { Console, Effect, Layer, Option, Schema } from "effect";
+import { Argument, Command, Flag } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import { RunId } from "../api.ts";
 import { checkWorkflow } from "./check-workflow.ts";
@@ -11,6 +11,7 @@ import { cancelRun, showRun, showRuns } from "./runs.ts";
 import { serve } from "./serve.ts";
 import { settingsLayer } from "./settings.ts";
 import { setup } from "./setup.ts";
+import { deploy, submit, tryWorkflow } from "./start-runs.ts";
 
 const workflowName = Argument.String("name").pipe(
   Argument.withDescription(
@@ -26,6 +27,45 @@ const check = Command.make("check", { name: workflowName }, ({ name }) =>
 ).pipe(
   Command.withDescription("Find errors in a workflow, without starting a run"),
 );
+
+const workflowInput = Argument.String("input").pipe(
+  Argument.withSchema(Schema.fromJsonString(Schema.Json)),
+  Argument.withDescription("The input of the workflow as JSON"),
+);
+
+const deployCommand = Command.make(
+  "deploy",
+  { name: workflowName },
+  ({ name }) =>
+    deploy(name).pipe(Effect.mapError((error) => toUserError(error))),
+).pipe(Command.withDescription("Check a workflow and make it live"));
+
+const tryCommand = Command.make(
+  "try",
+  { name: workflowName, input: workflowInput },
+  ({ name, input }) =>
+    tryWorkflow(name, input).pipe(
+      Effect.mapError((error) => toUserError(error)),
+    ),
+).pipe(
+  Command.withDescription(
+    "Start a run with code that is not live, without a check of its types",
+  ),
+);
+
+const submitCommand = Command.make(
+  "submit",
+  {
+    name: workflowName,
+    input: workflowInput,
+    again: Flag.Boolean("again").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription("Start a new run although this work is done"),
+    ),
+  },
+  (options) =>
+    submit(options).pipe(Effect.mapError((error) => toUserError(error))),
+).pipe(Command.withDescription("Start a run of a live workflow"));
 
 const setupCommand = Command.make("setup", {}, () =>
   setup().pipe(
@@ -83,6 +123,9 @@ const segno = Command.make("segno").pipe(
     setupCommand,
     serveCommand,
     check,
+    tryCommand,
+    deployCommand,
+    submitCommand,
     board,
     status,
     cancel,
