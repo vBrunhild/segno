@@ -8,10 +8,9 @@ import { SurviveStops } from "./workflow.ts";
 const worker = process.argv[2];
 if (worker === undefined) throw new Error("usage: server.ts <worker program>");
 
-const registry = makeRegistry({
-  workflows: [registerWorkflow(SurviveStops, "Survives stops of its VM")],
-  rules: {},
-});
+const registry = makeRegistry([
+  registerWorkflow(SurviveStops, "Survives stops of its VM"),
+]);
 
 BunRuntime.runMain(
   Layer.launch(serverLayer(registry, [process.execPath, worker])),

@@ -128,6 +128,17 @@ const addGivenApprovals = Effect.gen(function* () {
   yield* sql`ALTER TABLE approvals ADD COLUMN given_at timestamptz`;
 });
 
+const replaceKindWithSource = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`
+    ALTER TABLE tasks
+      DROP COLUMN kind,
+      ADD COLUMN source text NOT NULL DEFAULT 'unknown'
+  `;
+  yield* sql`ALTER TABLE tasks ALTER COLUMN source DROP DEFAULT`;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
@@ -138,6 +149,7 @@ export const TablesLayer = Layer.effectDiscard(
       "0005_add_costs": addCosts,
       "0006_add_run_events": addRunEvents,
       "0007_add_given_approvals": addGivenApprovals,
+      "0008_replace_kind_with_source": replaceKindWithSource,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

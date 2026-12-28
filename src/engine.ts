@@ -12,7 +12,7 @@ import {
   SqlMessageStorage,
 } from "effect/cluster";
 import { Digest } from "effect/crypto";
-import { type SqlClient, SqlError } from "effect/sql";
+import { type SqlClient, SqlError, type Statement } from "effect/sql";
 import type { RunId } from "./api.ts";
 import { ProcessWorker, retryOrStop } from "./process-worker-service.ts";
 
@@ -101,6 +101,15 @@ export const selectRunsWithWork = (sql: SqlClient.SqlClient) => sql`
   SELECT entity_id FROM ${sql(MESSAGES)}
   WHERE NOT processed
     AND (deliver_at IS NULL OR deliver_at <= extract(epoch FROM clock_timestamp()) * 1000)
+`;
+
+/** When the next `DurableClock` of the run ends. Reads a private table of Effect. */
+export const selectNextTimer = (
+  sql: SqlClient.SqlClient,
+  runId: Statement.Fragment,
+) => sql`
+  SELECT to_timestamp(min(deliver_at) / 1000.0) FROM ${sql(MESSAGES)}
+  WHERE entity_id = ${runId} AND NOT processed
 `;
 
 /** Grows with each saved step of the run. Reads a private table of Effect. */

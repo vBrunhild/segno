@@ -33,9 +33,11 @@ export function formatWaits(run: typeof RunSummary.Encoded) {
   );
   const isAtLimit = run.endedAt === null && run.cost >= run.costLimit;
 
-  return [...approvals, ...(isAtLimit ? ["A higher cost limit"] : [])].join(
-    "\n",
-  );
+  return [
+    ...approvals,
+    ...(isAtLimit ? ["A higher cost limit"] : []),
+    ...(run.wakesAt === null ? [] : [`Timer: ${formatTime(run.wakesAt)}`]),
+  ].join("\n");
 }
 
 export const formatJson = (value: unknown) =>

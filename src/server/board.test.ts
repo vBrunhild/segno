@@ -48,14 +48,11 @@ const workflowNamed = (name: string) =>
     "A workflow for the tests",
   );
 
-const registry = makeRegistry({
-  workflows: [
-    workflowNamed("First"),
-    workflowNamed("Second"),
-    workflowNamed(HOSTILE),
-  ],
-  rules: {},
-});
+const registry = makeRegistry([
+  workflowNamed("First"),
+  workflowNamed("Second"),
+  workflowNamed(HOSTILE),
+]);
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 beforeAll(async () => {
@@ -97,7 +94,8 @@ const submit = Effect.fn("submit")(function* (workflow: string) {
   const { run } = yield* client.runs.submit({
     payload: {
       requestId: RequestId.make(crypto.randomUUID()),
-      target: { by: "workflow", name: workflow },
+      workflow,
+      source: "test",
       input: { id: crypto.randomUUID() },
       again: false,
     },

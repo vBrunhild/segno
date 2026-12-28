@@ -18,6 +18,7 @@ import type { VmSettings } from "../vm/settings.ts";
 import { ImageId, VmId } from "../vm/vmd.ts";
 import {
   Approve,
+  ApproveTwice,
   ApproveBesideAgent,
   ApproveBesideStep,
   Background,
@@ -28,6 +29,7 @@ import {
   Progress,
   readLog,
   ShowModel,
+  Sleep,
   type TestInput,
   UseAgent,
   UseVm,
@@ -49,23 +51,22 @@ const MODELS_WORKER = [
 
 const TEST_IMAGE = ImageId.make(`sha256:${"a".repeat(64)}`);
 
-const registry = makeRegistry({
-  workflows: [
-    registerWorkflow(Approve, "Waits for an approval"),
-    registerWorkflow(Crash, "Crashes"),
-    registerWorkflow(Background, "Leaves a command behind"),
-    registerWorkflow(Progress, "Crashes between saved steps"),
-    registerWorkflow(Fail, "Fails"),
-    registerWorkflow(UseVm, "Uses a VM"),
-    registerWorkflow(LoseVm, "Loses its VM"),
-    registerWorkflow(UseBash, "Runs a command of an agent"),
-    registerWorkflow(ApproveBesideAgent, "Waits while an agent works"),
-    registerWorkflow(ApproveBesideStep, "Waits while a step works"),
-    registerWorkflow(UseAgent, "Asks an agent"),
-    registerWorkflow(ShowModel, "Asks for a model"),
-  ],
-  rules: {},
-});
+const registry = makeRegistry([
+  registerWorkflow(Approve, "Waits for an approval"),
+  registerWorkflow(Crash, "Crashes"),
+  registerWorkflow(Background, "Leaves a command behind"),
+  registerWorkflow(Progress, "Crashes between saved steps"),
+  registerWorkflow(Fail, "Fails"),
+  registerWorkflow(UseVm, "Uses a VM"),
+  registerWorkflow(LoseVm, "Loses its VM"),
+  registerWorkflow(UseBash, "Runs a command of an agent"),
+  registerWorkflow(ApproveBesideAgent, "Waits while an agent works"),
+  registerWorkflow(ApproveBesideStep, "Waits while a step works"),
+  registerWorkflow(UseAgent, "Asks an agent"),
+  registerWorkflow(ShowModel, "Asks for a model"),
+  registerWorkflow(Sleep, "Waits for a timer"),
+  registerWorkflow(ApproveTwice, "Uses the name of an approval twice"),
+]);
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 let logs: string;
@@ -130,7 +131,8 @@ const submit = Effect.fn("submit")(function* (
   const { run } = yield* client.runs.submit({
     payload: {
       requestId: RequestId.make(crypto.randomUUID()),
-      target: { by: "workflow", name: workflow },
+      workflow,
+      source: "test",
       input: { log, ...options },
       again: false,
     },
@@ -1249,3 +1251,36 @@ test(
     ),
   20_000,
 );
+
+test("a suspended run shows when its timer ends, and then continues", () =>
+  withProcessWorkers(
+    Effect.gen(function* () {
+      const { id } = yield* submit("Sleep");
+
+      const { createdAt, wakesAt } = yield* waitFor(id, "suspended", ...ended);
+      const seconds =
+        (Number(wakesAt?.epochMilliseconds) - createdAt.epochMilliseconds) /
+        1_000;
+      expect(seconds).toBeGreaterThan(3);
+      expect(seconds).toBeLessThan(15);
+
+      expect(yield* waitFor(id, ...ended)).toMatchObject({
+        status: "succeeded",
+        wakesAt: null,
+      });
+    }),
+  ));
+
+test("one approval does not count for a second one with the same name", () =>
+  withProcessWorkers(
+    Effect.gen(function* () {
+      const { id, log } = yield* submit("ApproveTwice");
+      yield* waitFor(id, "suspended", ...ended);
+      yield* approve(id);
+
+      const run = yield* waitFor(id, ...ended);
+      expect(run.status).toBe("failed");
+      expect(run.failure).toContain('approval "merge" twice');
+      expect(readLog(log)).not.toContain("approved twice");
+    }),
+  ));

@@ -3,7 +3,7 @@ import { Config, Effect, Layer, Schema } from "effect";
 import { MessageStorage, type Reply } from "effect/cluster";
 import { type Prompt, Tool, Toolkit } from "effect/ai";
 import { SqlClient } from "effect/sql";
-import { Workflow } from "effect/workflow";
+import { DurableClock, Workflow } from "effect/workflow";
 import { appendFileSync } from "node:fs";
 import * as Agent from "../agent/agent.ts";
 import { fakeReply, makeFakeModels } from "../agent/fake-models.ts";
@@ -13,6 +13,7 @@ import { RunVms } from "../vm/run-vms.ts";
 import { implementWorkflow, step, waitForApproval } from "../workflow.ts";
 import {
   Approve,
+  ApproveTwice,
   ApproveBesideAgent,
   ApproveBesideStep,
   Background,
@@ -21,6 +22,7 @@ import {
   LoseVm,
   Progress,
   readLog,
+  Sleep,
   TestInput,
   UseAgent,
   UseBash,
@@ -404,6 +406,22 @@ runProcessWorker(
     implementWorkflow(UseBash, useBash),
 
     implementWorkflow(ApproveBesideAgent, approveBesideAgent),
+
+    implementWorkflow(Sleep, () =>
+      DurableClock.sleep({
+        name: "wait",
+        duration: "3 seconds",
+        inMemoryThreshold: 0,
+      }),
+    ),
+
+    implementWorkflow(ApproveTwice, ({ log }) =>
+      Effect.gen(function* () {
+        yield* waitForApproval("merge");
+        yield* waitForApproval("merge");
+        write(log, "approved twice");
+      }),
+    ),
 
     implementWorkflow(Fail, () => Effect.fail("the checks failed")),
   ],

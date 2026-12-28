@@ -27,10 +27,9 @@ if (model === undefined || image === undefined)
 const TOKEN = "a-token-for-the-tests";
 const SOCKET = "/run/segno-vmd/vmd.sock";
 
-const registry = makeRegistry({
-  workflows: [registerWorkflow(RepairScript, "Repairs a script")],
-  rules: {},
-});
+const registry = makeRegistry([
+  registerWorkflow(RepairScript, "Repairs a script"),
+]);
 
 const check = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -40,7 +39,8 @@ const check = Effect.gen(function* () {
   const { run } = yield* client.runs.submit({
     payload: {
       requestId: RequestId.make(crypto.randomUUID()),
-      target: { by: "workflow", name: "RepairScript" },
+      workflow: "RepairScript",
+      source: "test",
       input: { log, model },
       again: false,
     },

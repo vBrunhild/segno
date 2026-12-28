@@ -105,6 +105,15 @@ export const ShowModel = Workflow.make("ShowModel", {
   idempotencyKey,
 });
 
+/** Waits three seconds without a process. */
+export const Sleep = Workflow.make("Sleep", { payload: input, idempotencyKey });
+
+/** Waits for two approvals that have the same name by mistake. */
+export const ApproveTwice = Workflow.make("ApproveTwice", {
+  payload: input,
+  idempotencyKey,
+});
+
 export const Fail = Workflow.make("Fail", {
   payload: input,
   error: Schema.String,

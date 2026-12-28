@@ -1,13 +1,7 @@
-/** The workflows that a task can start, and the rules that choose one. */
+/** The workflows that a task can start. */
 import { Effect, Schema } from "effect";
 import type { Workflow } from "effect/workflow";
-import {
-  type CostLimit,
-  InvalidInput,
-  NoRuleForKind,
-  type Submission,
-  UnknownWorkflow,
-} from "./api.ts";
+import { type CostLimit, InvalidInput, UnknownWorkflow } from "./api.ts";
 
 export type RegisteredWorkflow = {
   readonly name: string;
@@ -22,8 +16,8 @@ export type RegisteredWorkflow = {
 
 export type Registry = {
   readonly resolve: (
-    target: Submission["target"],
-  ) => Effect.Effect<RegisteredWorkflow, NoRuleForKind | UnknownWorkflow>;
+    name: string,
+  ) => Effect.Effect<RegisteredWorkflow, UnknownWorkflow>;
 };
 
 export function registerWorkflow<
@@ -59,36 +53,25 @@ export function registerWorkflow<
   };
 }
 
-/** Throws if two workflows have one name or a rule names a missing workflow. */
-export function makeRegistry(options: {
-  readonly workflows: ReadonlyArray<RegisteredWorkflow>;
-  readonly rules: Readonly<Record<string, string>>;
-}): Registry {
-  const workflows = new Map<string, RegisteredWorkflow>();
-  for (const workflow of options.workflows) {
-    if (workflows.has(workflow.name))
+/** Throws if two workflows have one name. */
+export function makeRegistry(
+  workflows: ReadonlyArray<RegisteredWorkflow>,
+): Registry {
+  const byName = new Map<string, RegisteredWorkflow>();
+  for (const workflow of workflows) {
+    if (byName.has(workflow.name))
       throw new Error(`Two workflows are named "${workflow.name}"`);
 
-    workflows.set(workflow.name, workflow);
-  }
-
-  const rules = new Map(Object.entries(options.rules));
-  for (const [kind, name] of rules) {
-    if (!workflows.has(name))
-      throw new Error(`The rule for "${kind}" names the missing "${name}"`);
+    byName.set(workflow.name, workflow);
   }
 
   return {
-    resolve: ({ by, name }) => {
-      const workflowName = by === "kind" ? rules.get(name) : name;
-      if (workflowName === undefined)
-        return Effect.fail(new NoRuleForKind({ kind: name }));
+    resolve: (name) => {
+      const workflow = byName.get(name);
 
-      const workflow = workflows.get(workflowName);
-      if (workflow === undefined)
-        return Effect.fail(new UnknownWorkflow({ workflow: workflowName }));
-
-      return Effect.succeed(workflow);
+      return workflow === undefined
+        ? Effect.fail(new UnknownWorkflow({ workflow: name }))
+        : Effect.succeed(workflow);
     },
   };
 }

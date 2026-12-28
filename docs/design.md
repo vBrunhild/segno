@@ -63,11 +63,12 @@ A task names its workflow:
 ```ts
 {
   workflow: "FixIssue",
-  input: { repo: "segno", issue: 12 }
+  input: { repo: "segno", issue: 12 },
+  source: "cli"
 }
 ```
 
-The input schema of the workflow validates `input`. Segno saves the source of each task.
+The input schema of the workflow validates `input`. `source` names the program that sends the task. Segno saves it with the task and does not check it.
 
 Segno does not choose the workflow. The source names it.
 
@@ -116,7 +117,7 @@ Each workflow in the registry has a name, a version, a description and an input 
 
 - Do all I/O in a `step`. This includes reads of the clock and random values. Do not use `Activity.make` of Effect: an approval can run it twice, and it records no events.
 - Never put text from an agent in the name of an approval. The person who approves sees this name in the confirmation. Segno accepts at most 60 letters, digits, spaces, dots, dashes and underscores.
-- Give each step a name that is unique in the run and is the same on each replay.
+- Give each step, approval and request to an agent a name that is unique in the run and is the same on each replay. In a loop, add the number of the round. A second use of a name fails the run, because it would get the saved result of the first use.
 - Make each step safe to run twice. For an email or a payment, use an API that accepts an idempotency key.
 - Return expected failures as typed errors. Use a defect only for a bug.
 

@@ -42,6 +42,9 @@ export const RunSummary = Schema.Struct({
   /** The approvals that a run in progress waits for, oldest first. */
   pendingApprovals: Schema.Array(Schema.String),
 
+  /** When the next timer of a suspended run ends. */
+  wakesAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+
   /** The known cost of the model requests in dollars. */
   cost: Schema.Finite,
 
@@ -168,12 +171,11 @@ export const Submission = Schema.Struct({
   /** A retry with the same ID returns the same run. */
   requestId: RequestId,
 
-  /** A kind goes through the rules. A workflow name skips them. */
-  target: Schema.Struct({
-    by: Schema.Literals(["kind", "workflow"]),
-    name: Schema.NonEmptyString,
-  }),
+  workflow: Schema.NonEmptyString,
   input: Schema.Json,
+
+  /** The program that sends the task, for example `cli`. */
+  source: Schema.NonEmptyString,
 
   /** Start a new run although the last run for the same work succeeded. */
   again: Schema.Boolean,
@@ -184,11 +186,6 @@ export class Unauthorized extends Schema.TaggedError<
   Unauthorized,
   { readonly brand: unique symbol }
 >()("Unauthorized", {}, { httpApiStatus: 401 }) {}
-
-export class NoRuleForKind extends Schema.TaggedError<
-  NoRuleForKind,
-  { readonly brand: unique symbol }
->()("NoRuleForKind", { kind: Schema.String }, { httpApiStatus: 422 }) {}
 
 export class UnknownWorkflow extends Schema.TaggedError<
   UnknownWorkflow,
@@ -239,7 +236,7 @@ export class Api extends HttpApi.make("segno").add(
       HttpApiEndpoint.post("submit", "/", {
         payload: Submission,
         success: Schema.Struct({ run: Run, created: Schema.Boolean }),
-        error: [NoRuleForKind, UnknownWorkflow, InvalidInput],
+        error: [UnknownWorkflow, InvalidInput],
       }),
       HttpApiEndpoint.get("list", "/", { success: Schema.Array(RunSummary) }),
       HttpApiEndpoint.get("get", "/:id", {

@@ -6,7 +6,6 @@ import {
   type Conversation,
   type CostLimit,
   type InvalidInput,
-  type NoRuleForKind,
   Run,
   RunEnded,
   type RunEvent,
@@ -17,7 +16,7 @@ import {
   type Submission,
   type UnknownWorkflow,
 } from "../api.ts";
-import { selectStepReplies } from "../engine.ts";
+import { selectNextTimer, selectStepReplies } from "../engine.ts";
 import type { RegisteredWorkflow, Registry } from "../registry.ts";
 import { insertEvent } from "../run-events.ts";
 import { conversationOf } from "./conversations.ts";
@@ -26,6 +25,7 @@ import { sendApproval, sendCancel, sendLimitChanged } from "./messages.ts";
 const dates = {
   createdAt: Schema.DateTimeUtcFromDate,
   endedAt: Schema.NullOr(Schema.DateTimeUtcFromDate),
+  wakesAt: Schema.NullOr(Schema.DateTimeUtcFromDate),
 };
 
 const decodeRunRows = Schema.decodeUnknownEffect(
@@ -65,7 +65,7 @@ export class Runs extends Context.Service<
       submission: Submission,
     ): Effect.Effect<
       { readonly run: Run; readonly created: boolean },
-      NoRuleForKind | UnknownWorkflow | InvalidInput
+      UnknownWorkflow | InvalidInput
     >;
 
     /** Runs in progress first, then ended runs. Newest first in both groups. */
@@ -107,14 +107,17 @@ export class Runs extends Context.Service<
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
 
-        const summaryColumns = sql.literal(
+        const summaryColumns = sql`${sql.literal(
           `runs.id, runs.workflow, runs.attempt, runs.status, runs.created_at AS "createdAt", runs.ended_at AS "endedAt",
           runs.cost_limit AS "costLimit",
           (SELECT coalesce(json_agg(name ORDER BY requested_at, name), '[]') FROM approvals
             WHERE run_id = runs.id AND given_at IS NULL AND runs.ended_at IS NULL) AS "pendingApprovals",
           (SELECT coalesce(sum(cost), 0) FROM model_requests WHERE run_id = runs.id) AS cost,
           NOT EXISTS (SELECT 1 FROM model_requests WHERE run_id = runs.id AND cost IS NULL) AS "isCostComplete"`,
-        );
+        )},
+          CASE WHEN runs.status = 'suspended'
+            THEN (${selectNextTimer(sql, sql.literal("runs.id::text"))})
+          END AS "wakesAt"`;
         const columns = sql`${summaryColumns}, runs.input, runs.result, runs.failure`;
 
         const save = Effect.fn("Runs.save")(function* (
@@ -151,10 +154,9 @@ export class Runs extends Context.Service<
 
           if (!run) return yield* Effect.die("INSERT returned no run");
 
-          const { by, name } = submission.target;
           yield* sql`
-            INSERT INTO tasks (request_id, kind, input, run_id)
-            VALUES (${submission.requestId}, ${by === "kind" ? name : null}, ${input}::text::json, ${run.id})
+            INSERT INTO tasks (request_id, source, input, run_id)
+            VALUES (${submission.requestId}, ${submission.source}, ${input}::text::json, ${run.id})
           `;
 
           return { run, created: !reuse };
@@ -194,7 +196,7 @@ export class Runs extends Context.Service<
 
         return Runs.of({
           submit: Effect.fn("Runs.submit")(function* (submission) {
-            const workflow = yield* registry.resolve(submission.target);
+            const workflow = yield* registry.resolve(submission.workflow);
             const workKey = yield* workflow.workKey(submission.input);
 
             return yield* save(submission, workflow, workKey).pipe(

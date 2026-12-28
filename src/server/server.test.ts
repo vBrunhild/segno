@@ -21,26 +21,23 @@ import { apiLayer, serverLayer } from "./server.ts";
 
 const TOKEN = "a-token-for-the-tests";
 
-const registry = makeRegistry({
-  workflows: [
-    registerWorkflow(
-      Workflow.make("Fix", {
-        payload: { issue: Schema.Finite },
-        idempotencyKey: ({ issue }) => String(issue),
-      }),
-      "Fixes an issue",
-    ),
-    registerWorkflow(
-      Workflow.make("Research", {
-        payload: { topic: Schema.String },
-        idempotencyKey: ({ topic }) => topic,
-      }),
-      "Researches a topic",
-      { costLimit: CostLimit.make(20) },
-    ),
-  ],
-  rules: { bug: "Fix" },
-});
+const registry = makeRegistry([
+  registerWorkflow(
+    Workflow.make("Fix", {
+      payload: { issue: Schema.Finite },
+      idempotencyKey: ({ issue }) => String(issue),
+    }),
+    "Fixes an issue",
+  ),
+  registerWorkflow(
+    Workflow.make("Research", {
+      payload: { topic: Schema.String },
+      idempotencyKey: ({ topic }) => topic,
+    }),
+    "Researches a topic",
+    { costLimit: CostLimit.make(20) },
+  ),
+]);
 
 let postgres: Awaited<ReturnType<typeof startPostgres>>;
 beforeAll(async () => {
@@ -68,7 +65,8 @@ async function withServer<A, E>(
 
 const submission = (changes: Partial<Submission> = {}): Submission => ({
   requestId: RequestId.make(crypto.randomUUID()),
-  target: { by: "kind", name: "bug" },
+  workflow: "Fix",
+  source: "test",
   input: { issue: 1 },
   again: false,
   ...changes,
@@ -198,16 +196,19 @@ test.each([
     ),
 );
 
-test("a workflow can be named without a rule", () =>
+test("each task has its source, also when it starts no run", () =>
   withServer(
     Effect.gen(function* () {
       const client = yield* connect(TOKEN);
+      const sql = yield* SqlClient.SqlClient;
 
-      const { run } = yield* client.runs.submit({
-        payload: submission({ target: { by: "workflow", name: "Fix" } }),
-      });
+      yield* client.runs.submit({ payload: submission({ source: "cli" }) });
+      yield* client.runs.submit({ payload: submission({ source: "gmail" }) });
 
-      expect(run.workflow).toBe("Fix");
+      expect(
+        yield* sql`SELECT source FROM tasks ORDER BY created_at`,
+      ).toMatchObject([{ source: "cli" }, { source: "gmail" }]);
+      expect(yield* client.runs.list()).toHaveLength(1);
     }),
   ));
 
@@ -219,13 +220,10 @@ test("a task that cannot run is rejected with the reason", () =>
       const reject = (changes: Partial<Submission>) =>
         Effect.flip(client.runs.submit({ payload: submission(changes) }));
 
-      expect(
-        yield* reject({ target: { by: "kind", name: "other" } }),
-      ).toMatchObject({ _tag: "NoRuleForKind", kind: "other" });
-
-      expect(
-        yield* reject({ target: { by: "workflow", name: "Other" } }),
-      ).toMatchObject({ _tag: "UnknownWorkflow", workflow: "Other" });
+      expect(yield* reject({ workflow: "Other" })).toMatchObject({
+        _tag: "UnknownWorkflow",
+        workflow: "Other",
+      });
 
       expect(yield* reject({ input: { issue: "one" } })).toMatchObject({
         _tag: "InvalidInput",
@@ -296,7 +294,7 @@ test("a workflow can have its own cost limit", () =>
       const usual = yield* client.runs.submit({ payload: submission() });
       const expensive = yield* client.runs.submit({
         payload: submission({
-          target: { by: "workflow", name: "Research" },
+          workflow: "Research",
           input: { topic: "owls" },
         }),
       });
