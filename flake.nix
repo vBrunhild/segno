@@ -27,9 +27,17 @@
           buildInputs = [
             pkgs.bun
             pkgs.chromium
+            pkgs.dbus
+            pkgs.gnome-keyring
             pkgs.nodejs_24
             pkgs.postgresql
             pkgs.typescript-language-server
+          ];
+
+          # Bun loads libsecret for `Bun.secrets`, and libsecret needs glib.
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
+            pkgs.libsecret
+            pkgs.glib
           ];
         };
       }

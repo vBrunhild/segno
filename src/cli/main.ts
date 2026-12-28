@@ -1,9 +1,11 @@
 /** The program `segno`. */
 import { BunRuntime, BunServices } from "@effect/platform-bun";
-import { Console, Effect } from "effect";
+import { Console, Effect, Layer } from "effect";
 import { Argument, Command } from "effect/cli";
 import { checkWorkflow } from "./check-workflow.ts";
 import { toUserError } from "./errors.ts";
+import { settingsLayer } from "./settings.ts";
+import { setup } from "./setup.ts";
 
 const workflowName = Argument.String("name").pipe(
   Argument.withDescription(
@@ -20,12 +22,24 @@ const check = Command.make("check", { name: workflowName }, ({ name }) =>
   Command.withDescription("Find errors in a workflow, without starting a run"),
 );
 
+const setupCommand = Command.make("setup", {}, () =>
+  setup().pipe(
+    Effect.catchTag("KeyringFailed", (error) =>
+      Effect.fail(toUserError(error)),
+    ),
+  ),
+).pipe(
+  Command.withDescription(
+    "Save the secrets of Segno in the keyring of the desktop",
+  ),
+);
+
 const segno = Command.make("segno").pipe(
   Command.withDescription("Run workflows of agents and code"),
-  Command.withSubcommands([check]),
+  Command.withSubcommands([setupCommand, check]),
 );
 
 Command.run(segno, { version: "0.0.0" }).pipe(
-  Effect.provide(BunServices.layer),
+  Effect.provide(Layer.merge(BunServices.layer, settingsLayer)),
   BunRuntime.runMain,
 );

@@ -515,6 +515,16 @@ The user starts the server with `segno serve`. If Postgres is not available, the
 
 The server has an HTTP API with JSON, built with `effect/http-api`. The CLI uses the typed client from the same definition. HTTP over a port also works when the server runs in a container.
 
+### Settings
+
+Three settings are secrets: `SEGNO_TOKEN`, `SEGNO_DATABASE_URL` and `SEGNO_RADIUS_API_KEY`. `segno setup` saves them in the keyring of the desktop, and all commands read them from there. It creates the token itself. A second `segno setup` can change one secret and keeps the others. Segno never writes a secret to a plain file.
+
+A variable of the environment has priority over the keyring. If `SEGNO_TOKEN` is in the environment, Segno does not use the keyring at all, because a server without a desktop has none. All other settings come only from the environment.
+
+A locked keyring looks empty to a program that reads it. `segno setup` therefore first writes a test entry, so that the desktop asks the user to unlock the keyring. Otherwise it could replace a good token.
+
+The keyring protects the secrets on disk and in backups. Each program of the user can still read them while the keyring is unlocked.
+
 ### Engine
 
 Segno uses the cluster workflow engine of Effect with its Postgres storage. The engine runs in the worker. Each worker loads only its own run, because the run ID is the shard group of the workflow.
