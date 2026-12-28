@@ -4,6 +4,7 @@ import { Console, Effect, Layer } from "effect";
 import { Argument, Command } from "effect/cli";
 import { checkWorkflow } from "./check-workflow.ts";
 import { toUserError } from "./errors.ts";
+import { serve } from "./serve.ts";
 import { settingsLayer } from "./settings.ts";
 import { setup } from "./setup.ts";
 
@@ -34,9 +35,17 @@ const setupCommand = Command.make("setup", {}, () =>
   ),
 );
 
+const serveCommand = Command.make("serve", {}, () =>
+  serve.pipe(
+    Effect.mapError((error) =>
+      error._tag === "UserError" ? error : toUserError(error),
+    ),
+  ),
+).pipe(Command.withDescription("Start the server"));
+
 const segno = Command.make("segno").pipe(
   Command.withDescription("Run workflows of agents and code"),
-  Command.withSubcommands([setupCommand, check]),
+  Command.withSubcommands([setupCommand, serveCommand, check]),
 );
 
 Command.run(segno, { version: "0.0.0" }).pipe(
