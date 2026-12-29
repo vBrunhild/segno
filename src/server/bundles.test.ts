@@ -5,7 +5,6 @@ import {
   ConfigProvider,
   Effect,
   Layer,
-  Option,
   Redacted,
   References,
   Schedule,
@@ -52,12 +51,13 @@ async function withServer<A, E>(
     maxActiveRuns: 8,
     databaseUrl,
     vms: { socket: "/nonexistent" },
-    models: { radiusApiKey: Option.none() },
+    readApiKeys: Effect.succeed({}),
   }).pipe(
     Layer.provideMerge(
       apiLayer({
         token: Redacted.make(TOKEN),
         defaultCostLimit: CostLimit.make(5),
+        readApiKeys: Effect.succeed({}),
       }),
     ),
     Layer.provide(BunServices.layer),

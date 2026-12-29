@@ -48,6 +48,7 @@ async function withServer<A, E>(
   const layer = apiLayer({
     token: Redacted.make(TOKEN),
     defaultCostLimit: CostLimit.make(5),
+    readApiKeys: Effect.succeed({}),
   }).pipe(
     Layer.provide(BunServices.layer),
     Layer.provideMerge(PgClient.layer({ url: Redacted.make(url) })),

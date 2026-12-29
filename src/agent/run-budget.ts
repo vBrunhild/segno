@@ -3,7 +3,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { AiError } from "effect/ai";
 import { SqlClient } from "effect/sql";
 import { DurableDeferred } from "effect/workflow";
-import { CostLimit, type RunId } from "../api.ts";
+import { CostLimit, type ModelName, type RunId } from "../api.ts";
 import { ProcessWorker, retryOrStop } from "../process-worker-service.ts";
 import { insertEvent } from "../run-events.ts";
 
@@ -19,7 +19,7 @@ export class RunBudget extends Context.Service<
 
     /** Each send counts, because a provider can bill a request that gave no reply. */
     record<A extends { readonly cost: number | null }, R>(
-      step: string,
+      request: { readonly step: string; readonly model: ModelName },
       send: Effect.Effect<A, AiError.AiError, R>,
     ): Effect.Effect<A, AiError.AiError, R>;
   }
@@ -68,10 +68,14 @@ export class RunBudget extends Context.Service<
               ),
           ),
 
-          record: Effect.fn("RunBudget.record")(function* (step, send) {
+          record: Effect.fn("RunBudget.record")(function* (
+            { step, model },
+            send,
+          ) {
             const id = crypto.randomUUID();
             yield* sql`
-              INSERT INTO model_requests (id, run_id, step) VALUES (${id}, ${runId}, ${step})
+              INSERT INTO model_requests (id, run_id, step, model)
+              VALUES (${id}, ${runId}, ${step}, ${model})
               ON CONFLICT DO NOTHING
             `.pipe(retryOrStop, Effect.provideService(ProcessWorker, worker));
 

@@ -4,6 +4,8 @@ import { Effect, Option, Redacted, Schema } from "effect";
 export const SecretName = Schema.Literals([
   "SEGNO_TOKEN",
   "SEGNO_DATABASE_URL",
+  "SEGNO_API_KEYS",
+  // Earlier versions of Segno saved one key.
   "SEGNO_RADIUS_API_KEY",
 ]);
 export type SecretName = typeof SecretName.Type;
@@ -42,6 +44,12 @@ export const saveSecret = Effect.fn("saveSecret")(function* (
   yield* useKeyring((keyring) =>
     keyring.set({ service: SERVICE, name, value: Redacted.value(value) }),
   );
+});
+
+export const deleteSecret = Effect.fn("deleteSecret")(function* (
+  name: SecretName,
+) {
+  yield* useKeyring((keyring) => keyring.delete({ service: SERVICE, name }));
 });
 
 /** The desktop asks the user to unlock the keyring for a write, but not for a read. */

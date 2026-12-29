@@ -16,7 +16,7 @@ const requestStarted = (turn = 1): RunEvent => ({
   _tag: "RequestStarted",
   ...TURN,
   turn,
-  model: "model-a",
+  model: "radius/model-a",
 });
 
 const requestFailed: RunEvent = {
@@ -150,7 +150,7 @@ describe("activities", () => {
     expect(statesOf(timeline)).toEqual(["failed", "failed", "done"]);
     expect(timeline.turns).toBe(1);
     expect(timeline.activities[2]).toMatchObject({
-      details: ["model-a", "stop"],
+      details: ["radius/model-a", "stop"],
       cost: 0.25,
     });
   });

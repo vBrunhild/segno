@@ -3,11 +3,12 @@ import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Console, Effect, Layer, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
-import { RunId } from "../api.ts";
+import { ApiKeyChoice, KeyName, ModelProvider, RunId } from "../api.ts";
 import { checkWorkflow } from "./check-workflow.ts";
 import { toUserError } from "./errors.ts";
 import { openBoard } from "./board.ts";
 import { cancelRun, showRun, showRuns } from "./runs.ts";
+import { addKey, listKeys, removeKey } from "./keys.ts";
 import { serve } from "./serve.ts";
 import { settingsLayer } from "./settings.ts";
 import { setup } from "./setup.ts";
@@ -33,6 +34,14 @@ const workflowInput = Argument.String("input").pipe(
   Argument.withDescription("The input of the workflow as JSON"),
 );
 
+const apiKeys = Flag.KeyValuePair("key").pipe(
+  Flag.withDefault({}),
+  Flag.withSchema(ApiKeyChoice),
+  Flag.withDescription(
+    "The API key for a provider, for example radius=work. Without it, the run uses the key with the name default",
+  ),
+);
+
 const deployCommand = Command.make(
   "deploy",
   { name: workflowName },
@@ -42,11 +51,9 @@ const deployCommand = Command.make(
 
 const tryCommand = Command.make(
   "try",
-  { name: workflowName, input: workflowInput },
-  ({ name, input }) =>
-    tryWorkflow(name, input).pipe(
-      Effect.mapError((error) => toUserError(error)),
-    ),
+  { name: workflowName, input: workflowInput, apiKeys },
+  (options) =>
+    tryWorkflow(options).pipe(Effect.mapError((error) => toUserError(error))),
 ).pipe(
   Command.withDescription(
     "Start a run with code that is not live, without a check of its types",
@@ -58,6 +65,7 @@ const submitCommand = Command.make(
   {
     name: workflowName,
     input: workflowInput,
+    apiKeys,
     again: Flag.Boolean("again").pipe(
       Flag.withDefault(false),
       Flag.withDescription("Start a new run although this work is done"),
@@ -66,6 +74,33 @@ const submitCommand = Command.make(
   (options) =>
     submit(options).pipe(Effect.mapError((error) => toUserError(error))),
 ).pipe(Command.withDescription("Start a run of a live workflow"));
+
+const namedKey = {
+  provider: Argument.Literals("provider", ModelProvider.literals),
+  name: Argument.String("name").pipe(
+    Argument.withSchema(KeyName),
+    Argument.withDescription("Lower case letters, digits and hyphens"),
+  ),
+};
+
+const key = Command.make("key").pipe(
+  Command.withDescription("Manage the API keys of the model providers"),
+  Command.withSubcommands([
+    Command.make("add", namedKey, (options) =>
+      addKey(options).pipe(
+        Effect.mapError((error) =>
+          error._tag === "QuitError" ? error : toUserError(error),
+        ),
+      ),
+    ).pipe(Command.withDescription("Save a key, or replace it")),
+    Command.make("list", {}, () =>
+      listKeys().pipe(Effect.mapError((error) => toUserError(error))),
+    ).pipe(Command.withDescription("Show the names of the keys")),
+    Command.make("remove", namedKey, (options) =>
+      removeKey(options).pipe(Effect.mapError((error) => toUserError(error))),
+    ).pipe(Command.withDescription("Delete a key")),
+  ]),
+);
 
 const setupCommand = Command.make("setup", {}, () =>
   setup().pipe(
@@ -121,6 +156,7 @@ const segno = Command.make("segno").pipe(
   Command.withDescription("Run workflows of agents and code"),
   Command.withSubcommands([
     setupCommand,
+    key,
     serveCommand,
     check,
     tryCommand,

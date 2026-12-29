@@ -55,7 +55,19 @@ segno setup
 segno serve
 ```
 
-`segno setup` then also asks for the address of your Postgres database. On a machine without a keyring, set `SEGNO_TOKEN` (at least 16 characters), `SEGNO_DATABASE_URL` and `SEGNO_RADIUS_API_KEY` in the environment.
+`segno setup` then also asks for the address of your Postgres database. On a machine without a keyring, set `SEGNO_TOKEN` (at least 16 characters), `SEGNO_DATABASE_URL` and `SEGNO_API_KEYS` in the environment. `SEGNO_API_KEYS` is JSON, for example `{"radius":{"default":"<key>"}}`.
+
+## API keys
+
+Agents need an API key of a model provider. A provider can have several keys with different names:
+
+```bash
+segno key add radius default
+segno key add radius work
+segno submit <name> <input> --key radius=work
+```
+
+A run without `--key` uses the key with the name `default`. If no key has this name, each run must choose one. `segno key list` shows the names, and `segno key remove` deletes a key. A new key needs no restart.
 
 ## Write a workflow
 
@@ -157,7 +169,7 @@ bun run dev:segno board
 Restart `bun run dev` after a change of the source. `bun run dev:stop` stops the database and keeps its data.
 
 - The settings are in [dev.env](dev.env). A variable of the shell has priority.
-- The server has no API key, so agents cannot spend money. To use real models, start it with `SEGNO_RADIUS_API_KEY`.
+- The server has no API key, so agents cannot spend money. To use real models, start it with `SEGNO_API_KEYS`, see [API keys](#api-keys).
 - Virtual machines come from the installed `segno-vmd` and count towards its limit.
 
 ## License

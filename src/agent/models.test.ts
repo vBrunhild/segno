@@ -10,7 +10,7 @@ import {
   Models,
   Thinking,
 } from "./models.ts";
-import { radiusModelsLayer } from "./radius-models.ts";
+import { modelsLayer } from "./model-router.ts";
 
 const tools = Toolkit.make(
   Tool.make("echo", {
@@ -51,7 +51,7 @@ afterEach(() => radius.close());
 const settings = { SEGNO_RADIUS_API_KEY: "secret-key" };
 
 const layerWith = (env: Record<string, string>, url = radius.url) =>
-  radiusModelsLayer({ url }).pipe(
+  modelsLayer({ radius: url }).pipe(
     Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
   );
 
@@ -70,7 +70,7 @@ const ask = ({
   Effect.gen(function* () {
     const models = yield* Models;
     const languageModel = yield* models.languageModel({
-      model: "model-a",
+      model: "radius/model-a",
       thinking: "medium",
       promptCache: "short",
       sessionId: "session-1",
@@ -103,7 +103,7 @@ describe("a request to Radius", () => {
     radius.nextAnswers.push(eventStream([textEnd, done]));
 
     await reply({
-      model: "model-b",
+      model: "radius/model-b",
       promptCache: "long",
       sessionId: "session-2",
     });
@@ -438,8 +438,16 @@ describe("a failed request to Radius", () => {
       _tag: "AuthenticationError",
       kind: "MissingKey",
     });
-    expect(reason.message).toContain("SEGNO_RADIUS_API_KEY");
+    expect(reason.message).toContain("--key radius=<name>");
   });
+});
+
+test("only the first part of the name is the provider", async () => {
+  radius.nextAnswers.push(eventStream([textEnd, done]));
+
+  await reply({ model: "radius/lab/model-a" });
+
+  expect(radius.requests[0]?.body.model).toBe("lab/model-a");
 });
 
 describe("the contract of the models", () => {
@@ -466,7 +474,7 @@ describe("the contract of the models", () => {
     );
 
     const { cost, keptReply } = await Effect.runPromise(
-      checkModelsContract(layerWith(settings), "model-a"),
+      checkModelsContract(layerWith(settings), "radius/model-a"),
     );
 
     expect(cost).toBeCloseTo(0.9);
@@ -511,14 +519,14 @@ describe("the contract of the models", () => {
     );
 
     const { cost } = await Effect.runPromise(
-      checkModelsContract(layer, "model-a"),
+      checkModelsContract(layer, "radius/model-a"),
     );
 
     expect(cost).toBeCloseTo(0.9);
     expect(requests).toMatchObject([
-      { model: "model-a", thinking: "low", tools: ["echo"] },
-      { model: "model-a", thinking: "low", tools: ["echo"] },
-      { model: "model-a", thinking: "low", tools: ["echo"] },
+      { model: "radius/model-a", thinking: "low", tools: ["echo"] },
+      { model: "radius/model-a", thinking: "low", tools: ["echo"] },
+      { model: "radius/model-a", thinking: "low", tools: ["echo"] },
     ]);
   });
 });

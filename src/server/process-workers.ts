@@ -11,19 +11,23 @@ import {
 } from "effect";
 import { ChildProcess } from "effect/process";
 import { SqlClient } from "effect/sql";
-import { modelEnvironment, type ModelSettings } from "../agent/settings.ts";
-import { RunId } from "../api.ts";
+import { ApiKeyChoice, RunId } from "../api.ts";
 import { bundleCommand } from "../bundle-process.ts";
 import { selectRunsWithWork, selectSavedSteps } from "../engine.ts";
 import { EXIT_LOCKED } from "../process-worker.ts";
 import { insertEvent } from "../run-events.ts";
 import { vmEnvironment, type VmSettings } from "../vm/settings.ts";
+import { apiKeySettings, type ReadApiKeys } from "./api-keys.ts";
 import { Bundles } from "./bundles.ts";
 
 const MAX_CRASHES = 5;
 
 const decodeIds = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ id: RunId })),
+);
+
+const decodeStarted = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ apiKeys: ApiKeyChoice })),
 );
 
 const decodeCrashes = Schema.decodeUnknownEffect(
@@ -34,7 +38,7 @@ export const processWorkersLayer = (options: {
   readonly databaseUrl: Redacted.Redacted;
   readonly maxActiveRuns: number;
   readonly vms: VmSettings;
-  readonly models: ModelSettings;
+  readonly readApiKeys: ReadApiKeys;
 }) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -50,7 +54,9 @@ export const processWorkersLayer = (options: {
       const runProcess = Effect.fn("ProcessWorkers.runProcess")(function* (
         runId: RunId,
         code: Uint8Array,
+        apiKeys: ApiKeyChoice,
       ) {
+        const saved = yield* options.readApiKeys;
         const [program, ...args] = yield* bundleCommand(code, "run");
         const worker = yield* ChildProcess.make(program, args, {
           // Bun loads the file `.env` of its working directory.
@@ -62,7 +68,7 @@ export const processWorkersLayer = (options: {
             SEGNO_RUN_ID: runId,
             SEGNO_DATABASE_URL: options.databaseUrl,
             ...vmEnvironment(options.vms),
-            ...modelEnvironment(options.models),
+            ...apiKeySettings(saved, apiKeys),
           },
           stdin: "ignore",
           stdout: "inherit",
@@ -146,12 +152,12 @@ export const processWorkersLayer = (options: {
       const supervise = Effect.fn("ProcessWorkers.supervise")(function* (
         runId: RunId,
       ) {
-        const started = yield* sql`
+        const [started] = yield* sql`
           UPDATE runs SET status = 'running'
           WHERE id = ${runId} AND status IN ('queued', 'running', 'suspended')
-          RETURNING id
-        `;
-        if (started.length === 0) return;
+          RETURNING api_keys AS "apiKeys"
+        `.pipe(Effect.flatMap((rows) => decodeStarted(rows)));
+        if (started === undefined) return;
 
         const code = yield* bundles.codeOfRun(runId);
         if (Option.isNone(code))
@@ -160,7 +166,7 @@ export const processWorkersLayer = (options: {
             "The saved code of this run is missing or damaged",
           );
 
-        const exitCode = yield* runProcess(runId, code.value);
+        const exitCode = yield* runProcess(runId, code.value, started.apiKeys);
         if (exitCode === 0) return;
 
         // A worker of a previous server can still have the run. Wait for it.

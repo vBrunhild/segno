@@ -99,13 +99,13 @@ export default defineWorkflow({
 
   run: Effect.fn(function* (input) {
     const checkout = yield* Resource.acquire(Checkout, { repo: input.repo });
-    const fixer = yield* Fixer.start({ model: "large-model" })
+    const fixer = yield* Fixer.start({ model: "radius/large-model" })
       .pipe(Effect.provideService(Agent.Checkout, checkout));
     const fix = yield* fixer.ask({ name: "fix", prompt: fixBrief(input) });
     yield* runChecks(checkout);
 
     const copy = yield* Resource.acquire(Checkout, { repo: input.repo, commit: fix.commit });
-    const reviewer = yield* Reviewer.start({ model: "small-model" })
+    const reviewer = yield* Reviewer.start({ model: "radius/small-model" })
       .pipe(Effect.provideService(Agent.Checkout, copy));
     yield* reviewer.ask({ name: "review", prompt: reviewBrief(fix) });
     yield* waitForApproval("open-pull-request");
@@ -241,7 +241,7 @@ const Fixer = Agent.make("fixer", {
 });
 
 const fixer = yield* Fixer.start({
-  model: "large-model",
+  model: "radius/large-model",
   thinking: "high",
   promptCache: "short",
 });
@@ -261,12 +261,22 @@ The first version uses [Radius](https://radius.earendil.com/), a gateway to the 
 
 - Radius has its own protocol, `POST /v1/messages`, which streams the reply. Segno has a small client for it, and does not use the packages of Pi.
 - A reply counts only after its last event. If the stream ends early, the request failed.
-- The key is the setting `SEGNO_RADIUS_API_KEY`. The server gives it to the worker, and it never enters a VM.
 - Name a fixed model in the workflow, not a virtual model of Radius. A virtual model can change to another model during a conversation.
 
 ### Model
 
-The workflow names the model when it starts a conversation, so one agent can use different models for different tasks. `model` has no default. The model stays the same for the whole conversation.
+The workflow names the model when it starts a conversation, so one agent can use different models for different tasks. The name is `<provider>/<model>`, for example `radius/claude-sonnet-5-6`. Only the first `/` separates the provider, because the name of a model can contain more. An unknown provider is a type error. Segno never changes to another provider by itself. `model` has no default. The model stays the same for the whole conversation.
+
+### API keys
+
+A provider can have several API keys with different names. The user chooses the key for each provider when a run starts, and the workflow cannot choose it.
+
+- A run without a choice uses the key with the name `default`. If there is none, the first request to the provider fails. A key with another name is therefore never used by accident.
+- Segno saves only the name of the key with the run. A replaced key also applies to unfinished runs.
+- The server reads the keys again before each start of a worker, so a new key needs no restart.
+- A worker gets only the keys of its run, one for each provider. No key enters a VM.
+- A child run has the choice of its parent.
+- The key is not part of the work. The same work with another key joins the existing run.
 
 ### Thinking level
 
@@ -556,12 +566,15 @@ The server has an HTTP API with JSON, built with `effect/http-api`. The CLI uses
 
 | Command | Result |
 | --- | --- |
-| `segno setup` | Saves the secrets in the keyring |
+| `segno setup` | Saves the token and the address of the database in the keyring |
+| `segno key add <provider> <name>` | Saves an API key in the keyring, or replaces it |
+| `segno key list` | Shows the names of the API keys |
+| `segno key remove <provider> <name>` | Deletes an API key |
 | `segno serve` | Starts the server |
 | `segno check <name>` | Finds errors in a workflow without a run |
 | `segno try <name> <input>` | Starts a trial with code that is not live |
 | `segno deploy <name>` | Makes a workflow live |
-| `segno submit <name> <input>` | Starts a run of a live workflow. With `--again`, it also repeats work that is done |
+| `segno submit <name> <input>` | Starts a run of a live workflow. With `--again`, it also repeats work that is done. `--key <provider>=<name>` chooses an API key, also for `segno try` |
 | `segno board` | Opens the live board in the browser |
 | `segno status [id]` | Shows one run, or the runs in progress and the last ended runs |
 | `segno cancel <id>` | Cancels a run |
@@ -570,11 +583,11 @@ The server has an HTTP API with JSON, built with `effect/http-api`. The CLI uses
 
 ### Settings
 
-Three settings are secrets: `SEGNO_TOKEN`, `SEGNO_DATABASE_URL` and `SEGNO_RADIUS_API_KEY`. `segno setup` saves them in the keyring of the desktop, and all commands read them from there. It creates the token itself. A second `segno setup` can change one secret and keeps the others. Segno never writes a secret to a plain file.
+Three settings are secrets: `SEGNO_TOKEN`, `SEGNO_DATABASE_URL` and `SEGNO_API_KEYS`. They are in the keyring of the desktop, and all commands read them from there. `segno setup` creates the token and asks for the address of the database. `segno key` changes the API keys, which are one JSON object with the providers, names and keys. The keyring cannot list its entries, so all API keys are in one entry. `SEGNO_RADIUS_API_KEY` from an earlier version still counts as the key `radius/default`. Segno never writes a secret to a plain file.
 
 A variable of the environment has priority over the keyring. If `SEGNO_TOKEN` is in the environment, Segno does not use the keyring at all, because a server without a desktop has none. All other settings come only from the environment. `SEGNO_URL` is the address of the server for the commands, by default `http://127.0.0.1:4747`.
 
-A locked keyring looks empty to a program that reads it. `segno setup` therefore first writes a test entry, so that the desktop asks the user to unlock the keyring. Otherwise it could replace a good token.
+A locked keyring looks empty to a program that reads it. `segno setup` and `segno key` therefore first write a test entry, so that the desktop asks the user to unlock the keyring. Otherwise they could replace good secrets.
 
 The keyring protects the secrets on disk and in backups. Each program of the user can still read them while the keyring is unlocked.
 

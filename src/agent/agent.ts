@@ -12,6 +12,7 @@ import {
 import { AiError, Prompt, Response, Tool, Toolkit } from "effect/ai";
 import { Activity, DurableDeferred, WorkflowEngine } from "effect/workflow";
 import { createHash } from "node:crypto";
+import type { ModelName } from "../api.ts";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
 import { RunEvents } from "../run-events.ts";
 import { claimName } from "../used-names.ts";
@@ -26,6 +27,7 @@ import {
 } from "./models.ts";
 import { limitChangedSignal, RunBudget } from "./run-budget.ts";
 
+export { ModelName } from "../api.ts";
 export { Bash, Checkout } from "./bash.ts";
 
 export class TooManyTurns extends Schema.TaggedError<
@@ -276,7 +278,7 @@ const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
         duration: REPLY_LIMIT,
         orElse: () => noReplyInTime,
       }),
-      (send) => budget.record(step, send),
+      (send) => budget.record({ step, model }, send),
       (send) =>
         events
           .record({ _tag: "RequestStarted", ...turn, model })
@@ -467,7 +469,8 @@ export function make<
 
   /** Begins an empty conversation. It sends nothing to the model. */
   const start = Effect.fn("Agent.start")(function* (options: {
-    readonly model: string;
+    /** For example `radius/claude-sonnet-5-6`. */
+    readonly model: ModelName;
     readonly thinking?: Thinking;
     readonly promptCache?: PromptCache;
   }): Effect.fn.Return<

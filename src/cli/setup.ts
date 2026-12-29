@@ -29,34 +29,16 @@ const setDatabase = Effect.fn("setDatabase")(function* () {
   if (!isEmpty(address)) yield* saveSecret("SEGNO_DATABASE_URL", address);
 });
 
-const setRadiusKey = Effect.fn("setRadiusKey")(function* () {
-  const saved = yield* readSecret("SEGNO_RADIUS_API_KEY");
-  const isSaved = Option.isSome(saved);
-
-  const key = yield* Prompt.run(
-    Prompt.Hidden({
-      message: isSaved
-        ? "API key of Radius (empty keeps the saved key)"
-        : "API key of Radius (empty for no key)",
-    }),
-  );
-  if (!isEmpty(key)) return yield* saveSecret("SEGNO_RADIUS_API_KEY", key);
-
-  if (!isSaved)
-    yield* Console.log("Without a key for Radius, agents cannot call a model.");
-});
-
 export const setup = Effect.fn("setup")(function* () {
   // A locked keyring looks empty, and a new token would then replace the saved one.
   yield* unlockKeyring();
 
   yield* setDatabase();
-  yield* setRadiusKey();
 
   const token = yield* readSecret("SEGNO_TOKEN");
   if (Option.isNone(token)) yield* saveSecret("SEGNO_TOKEN", makeToken());
 
   yield* Console.log(
-    "The settings are in the keyring. If the server runs, start it again.",
+    'The settings are in the keyring. If the server runs, start it again.\nAgents need an API key: "segno key add <provider> <name>".',
   );
 });

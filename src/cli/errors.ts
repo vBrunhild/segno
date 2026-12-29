@@ -8,11 +8,14 @@ import type {
   RunEnded,
   RunNotFound,
   Unauthorized,
+  UnknownApiKey,
   UnknownWorkflow,
 } from "../api.ts";
 import type { BuildFailed } from "../build-workflow.ts";
 import type { TypesWrong } from "./check-workflow.ts";
+import type { ApiKeysInvalid } from "../server/api-keys.ts";
 import type { KeyringFailed } from "./keyring.ts";
+import type { NoSuchKey } from "./keys.ts";
 import type { NameNotUnique } from "./start-runs.ts";
 
 type ExpectedError =
@@ -20,6 +23,8 @@ type ExpectedError =
   | BundleFailed
   | TypesWrong
   | KeyringFailed
+  | ApiKeysInvalid
+  | NoSuchKey
   | Config.ConfigError
   | PlatformError.PlatformError
   | SqlError.SqlError
@@ -29,6 +34,7 @@ type ExpectedError =
   | Schema.SchemaError
   | Unauthorized
   | UnknownWorkflow
+  | UnknownApiKey
   | NameNotUnique
   | InvalidInput
   | RunNotFound
@@ -55,7 +61,18 @@ function messageOf(error: ExpectedError): string {
       return `${error.workflow} has type errors`;
 
     case "KeyringFailed":
-      return `Cannot use the keyring: ${error.reason}\nWithout a keyring, set SEGNO_TOKEN, SEGNO_DATABASE_URL and SEGNO_RADIUS_API_KEY in the environment.`;
+      return `Cannot use the keyring: ${error.reason}\nWithout a keyring, set SEGNO_TOKEN, SEGNO_DATABASE_URL and SEGNO_API_KEYS in the environment.`;
+
+    case "ApiKeysInvalid":
+      return error.message;
+
+    case "NoSuchKey":
+      return `No saved key has the name ${error.provider}/${error.key}`;
+
+    case "UnknownApiKey":
+      return error.saved.length === 0
+        ? `No API key for ${error.provider} is saved. Run "segno key add ${error.provider} ${error.key}" first.`
+        : `No API key for ${error.provider} has the name ${error.key}. Saved names: ${error.saved.join(", ")}`;
 
     case "ConfigError":
       return `Missing or invalid setting: ${error.message}\nIf a secret is missing, unlock the keyring or run "segno setup".`;

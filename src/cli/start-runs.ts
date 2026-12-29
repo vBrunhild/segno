@@ -1,5 +1,5 @@
 import { Console, Effect, Schema } from "effect";
-import { RequestId, UnknownWorkflow } from "../api.ts";
+import { type ApiKeyChoice, RequestId, UnknownWorkflow } from "../api.ts";
 import { buildWorkflow } from "../build-workflow.ts";
 import { checkWorkflow } from "./check-workflow.ts";
 import { printRun } from "./output.ts";
@@ -31,15 +31,23 @@ export const deploy = Effect.fn("deploy")(function* (name: string) {
   );
 });
 
-export const tryWorkflow = Effect.fn("tryWorkflow")(function* (
-  name: string,
-  input: Schema.Json,
-) {
+export const tryWorkflow = Effect.fn("tryWorkflow")(function* (options: {
+  readonly name: string;
+  readonly input: Schema.Json;
+  readonly apiKeys: ApiKeyChoice;
+}) {
+  const { name, input, apiKeys } = options;
   const { code } = yield* buildWorkflow(name);
 
   const { client } = yield* connectToServer;
   const { run } = yield* client.runs.try({
-    payload: { requestId: yield* newRequestId, code, input, source: SOURCE },
+    payload: {
+      requestId: yield* newRequestId,
+      code,
+      input,
+      source: SOURCE,
+      apiKeys,
+    },
   });
 
   yield* Console.log(
@@ -52,8 +60,9 @@ export const submit = Effect.fn("submit")(function* (options: {
   readonly name: string;
   readonly input: Schema.Json;
   readonly again: boolean;
+  readonly apiKeys: ApiKeyChoice;
 }) {
-  const { name, input, again } = options;
+  const { name, input, again, apiKeys } = options;
   const { client } = yield* connectToServer;
 
   const live = (yield* client.workflows.list()).map(
@@ -75,6 +84,7 @@ export const submit = Effect.fn("submit")(function* (options: {
       input,
       source: SOURCE,
       again,
+      apiKeys,
     },
   });
 

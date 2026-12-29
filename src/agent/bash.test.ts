@@ -68,7 +68,7 @@ const work = (
       Run.toLayer(() =>
         Effect.gen(function* () {
           const conversation = yield* agent
-            .start({ model: "model-a" })
+            .start({ model: "radius/model-a" })
             .pipe(Effect.provideService(Agent.Checkout, checkout));
           yield* conversation.ask({ name: "work", prompt: "Begin." });
         }).pipe(Effect.orDie),
@@ -215,21 +215,21 @@ test("a workflow does not compile if its agent has Bash but no checkout", () => 
     ...workflow,
     run: () =>
       writer
-        .start({ model: "model-a" })
+        .start({ model: "radius/model-a" })
         .pipe(Effect.flatMap(({ ask }) => ask(begin))),
   });
 
   defineWorkflow({
     ...workflow,
     run: () =>
-      coder.start({ model: "model-a" }).pipe(
+      coder.start({ model: "radius/model-a" }).pipe(
         Effect.provideService(Agent.Checkout, checkout),
         Effect.flatMap(({ ask }) => ask(begin)),
       ),
   });
 
   const withoutCheckout = coder
-    .start({ model: "model-a" })
+    .start({ model: "radius/model-a" })
     .pipe(Effect.flatMap(({ ask }) => ask(begin)));
 
   // @ts-expect-error Nothing provides the checkout.

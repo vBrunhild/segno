@@ -1,7 +1,7 @@
 /** Starts the child runs that workflows ask for, and sends cancels and ends to the runs. */
 import { Effect, Layer, Schedule, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { RequestId, RunId, WorkflowName } from "../api.ts";
+import { ApiKeyChoice, RequestId, RunId, WorkflowName } from "../api.ts";
 import { insertEvent } from "../run-events.ts";
 import { sendCancel, sendChildEnded } from "./messages.ts";
 import { Runs } from "./runs.ts";
@@ -16,6 +16,7 @@ const decodeRequests = Schema.decodeUnknownEffect(
       input: Schema.Json,
       again: Schema.Boolean,
       source: Schema.NonEmptyString,
+      apiKeys: ApiKeyChoice,
     }),
   ),
 );
@@ -55,7 +56,8 @@ const relayRuns = Effect.gen(function* () {
   const startChildRuns = Effect.fn("RunRelay.startChildRuns")(function* () {
     const requests = yield* sql`
       SELECT child.parent_id AS "parentId", child.name, child.request_id AS "requestId",
-        child.workflow, child.input, child.again, parent.workflow AS source
+        child.workflow, child.input, child.again, parent.workflow AS source,
+        parent.api_keys AS "apiKeys"
       FROM child_runs child JOIN runs parent ON parent.id = child.parent_id
       WHERE child.run_id IS NULL AND child.refusal IS NULL
         AND parent.ended_at IS NULL AND NOT parent.cancel_requested

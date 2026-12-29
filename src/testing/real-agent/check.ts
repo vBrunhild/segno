@@ -1,17 +1,25 @@
 /**
  * Sends paid requests to Radius and starts a VM with the running segno-vmd.
  * The workflow uses the image with the name "test":
- * `bun run src/testing/real-agent/check.ts <model name>`
+ * `bun run src/testing/real-agent/check.ts radius/<model name>`
  */
 import { BunHttpServer, BunRuntime, BunServices } from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
-import { Console, Effect, Layer, Redacted, References, Schedule } from "effect";
+import {
+  ConfigProvider,
+  Console,
+  Effect,
+  Layer,
+  Redacted,
+  References,
+  Schedule,
+} from "effect";
 import { SqlClient } from "effect/sql";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ModelSettings } from "../../agent/settings.ts";
 import { CostLimit, RequestId } from "../../api.ts";
+import { readApiKeys } from "../../server/api-keys.ts";
 import { processWorkersLayer } from "../../server/process-workers.ts";
 import { apiLayer } from "../../server/server.ts";
 import { deleteUnusedDisks } from "../../server/vm-cleanup.ts";
@@ -67,7 +75,7 @@ const check = Effect.gen(function* () {
 });
 
 const program = Effect.gen(function* () {
-  const models = yield* ModelSettings;
+  const apiKeys = readApiKeys(yield* ConfigProvider.ConfigProvider);
   const postgres = yield* Effect.acquireRelease(
     Effect.promise(() => startPostgres()),
     ({ stop }) => Effect.promise(() => stop()),
@@ -79,12 +87,13 @@ const program = Effect.gen(function* () {
     maxActiveRuns: 1,
     databaseUrl,
     vms: { socket: SOCKET },
-    models,
+    readApiKeys: apiKeys,
   }).pipe(
     Layer.provideMerge(
       apiLayer({
         token: Redacted.make(TOKEN),
         defaultCostLimit: CostLimit.make(1),
+        readApiKeys: apiKeys,
       }),
     ),
     Layer.provideMerge(BunServices.layer),

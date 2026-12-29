@@ -1,9 +1,8 @@
 /** Sends the requests of agents to Radius, in the message format of Pi. */
-import { BunHttpClient } from "@effect/platform-bun";
 import {
   Clock,
+  Config,
   Effect,
-  Layer,
   Option,
   Predicate,
   Redacted,
@@ -27,12 +26,13 @@ import {
   type HttpClientResponse,
 } from "effect/http";
 import {
-  type ConversationOptions,
   conversationTooLong,
-  Models,
+  missingKey,
+  type ProviderModels,
+  type ProviderOptions,
   TurnLabel,
 } from "./models.ts";
-import { ModelSettings } from "./settings.ts";
+import { KEY_SETTING } from "./settings.ts";
 
 const RADIUS_URL = "https://radius.pi.dev/v1/messages";
 
@@ -320,7 +320,7 @@ const toMessages = (
 
 const toRequestBody = (
   { prompt, tools }: LanguageModel.ProviderOptions,
-  { model, thinking, promptCache, sessionId }: ConversationOptions,
+  { model, thinking, promptCache, sessionId }: ProviderOptions,
 ) => ({
   model,
   context: {
@@ -492,54 +492,40 @@ const readReply = Effect.fn("readReply")(function* (
 });
 
 /** Each call of a model sends one HTTP request. The caller decides about a retry. */
-export const radiusModelsLayer = ({
+export const makeRadiusModels = Effect.fn("makeRadiusModels")(function* (
   url = RADIUS_URL,
-}: { readonly url?: string } = {}) =>
-  Layer.effect(
-    Models,
-    Effect.gen(function* () {
-      const { radiusApiKey } = yield* ModelSettings;
-      const http = yield* HttpClient.HttpClient;
+) {
+  const radiusApiKey = yield* Config.option(
+    Config.Redacted(KEY_SETTING.radius),
+  );
+  const http = yield* HttpClient.HttpClient;
 
-      return Models.of({
-        languageModel: Effect.fn("RadiusModels.languageModel")(
-          function* (options) {
-            if (Option.isNone(radiusApiKey))
-              return yield* failure(
-                new AiError.AuthenticationError({
-                  kind: "MissingKey",
-                  description: "SEGNO_RADIUS_API_KEY is not set",
-                }),
-              );
-            const key = radiusApiKey.value;
+  const models: ProviderModels = {
+    languageModel: Effect.fn("RadiusModels.languageModel")(function* (options) {
+      if (Option.isNone(radiusApiKey))
+        return yield* failure(missingKey("radius"));
+      const key = radiusApiKey.value;
 
-            return yield* LanguageModel.make({
-              generateText: Effect.fn("RadiusModels.generateText")(
-                function* (request) {
-                  const response = yield* HttpClientRequest.post(url).pipe(
-                    HttpClientRequest.bearerToken(Redacted.value(key)),
-                    HttpClientRequest.accept("text/event-stream"),
-                    HttpClientRequest.bodyJsonUnsafe(
-                      toRequestBody(request, options),
-                    ),
-                    (post) => http.execute(post),
-                    Effect.mapError((error) =>
-                      failure(reasonFromHttpError(error)),
-                    ),
-                  );
-                  if (response.status !== 200)
-                    return yield* failure(yield* reasonFromResponse(response));
+      return yield* LanguageModel.make({
+        generateText: Effect.fn("RadiusModels.generateText")(
+          function* (request) {
+            const response = yield* HttpClientRequest.post(url).pipe(
+              HttpClientRequest.bearerToken(Redacted.value(key)),
+              HttpClientRequest.accept("text/event-stream"),
+              HttpClientRequest.bodyJsonUnsafe(toRequestBody(request, options)),
+              (post) => http.execute(post),
+              Effect.mapError((error) => failure(reasonFromHttpError(error))),
+            );
+            if (response.status !== 200)
+              return yield* failure(yield* reasonFromResponse(response));
 
-                  return yield* readReply(response);
-                },
-              ),
-              streamText: () => Stream.die("Segno does not stream replies"),
-            });
+            return yield* readReply(response);
           },
         ),
+        streamText: () => Stream.die("Segno does not stream replies"),
       });
     }),
-  ).pipe(
-    // Bun stops a request after 5 minutes without data, but a model can think longer.
-    Layer.provide(BunHttpClient.layerOptions({ timeout: false })),
-  );
+  };
+
+  return models;
+});

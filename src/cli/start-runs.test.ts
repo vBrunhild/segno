@@ -18,7 +18,11 @@ beforeAll(async () => {
   home = await mkdtemp(join(tmpdir(), "segno-start-runs-"));
   postgres = await startPostgres();
   const { url } = await postgres.createDatabase();
-  server = await startServer({ SEGNO_TOKEN: TOKEN, SEGNO_DATABASE_URL: url });
+  server = await startServer({
+    SEGNO_TOKEN: TOKEN,
+    SEGNO_DATABASE_URL: url,
+    SEGNO_API_KEYS: '{"radius":{"work":"the-text-of-the-key"}}',
+  });
   sql = new SQL(url, { max: 1 });
 });
 afterAll(async () => {
@@ -120,6 +124,32 @@ test("a workflow goes from a trial to a live run", async () => {
   expect(Array.from(await sql`SELECT DISTINCT source FROM tasks`)).toEqual([
     { source: "cli" },
   ]);
+});
+
+test("a run shows the name of its API key", async () => {
+  await writeWorkflow("own/Keys", "page");
+  await segno("deploy", "Keys");
+  const input = '{"page":"a"}';
+
+  const unknown = await segno("submit", "Keys", input, "--key", "radius=other");
+  expect(unknown.exitCode).toBe(1);
+  expect(unknown.stderr).toContain("has the name other. Saved names: work");
+
+  const typo = await segno("submit", "Keys", input, "--key", "radios=work");
+  expect(typo.exitCode).toBe(1);
+  expect(typo.stderr).toContain("radios");
+
+  const submitted = await segno(
+    "submit",
+    "Keys",
+    input,
+    "--key",
+    "radius=work",
+  );
+  expect(await resultOf(submitted)).toMatch(/^API keys: +radius\/work$/m);
+
+  const trial = await segno("try", "Keys", input, "--key", "radius=work");
+  expect(await resultOf(trial)).toMatch(/^API keys: +radius\/work$/m);
 });
 
 test("a second deploy of the same code changes nothing", async () => {

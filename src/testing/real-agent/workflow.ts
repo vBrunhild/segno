@@ -32,7 +32,7 @@ const programmer = Agent.make("programmer", {
 export const RepairScript = defineWorkflow({
   name: "RepairScript",
   description: "Repairs a script",
-  input: Schema.Struct({ log: Schema.String, model: Schema.String }),
+  input: Schema.Struct({ log: Schema.String, model: Agent.ModelName }),
   output: Schema.Struct({
     repaired: Schema.String,
     extended: Schema.String,

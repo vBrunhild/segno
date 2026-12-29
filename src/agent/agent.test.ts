@@ -22,7 +22,7 @@ import { makeFakeRunEvents } from "../testing/run-events.ts";
 import * as Agent from "./agent.ts";
 import { type FakeRequest, fakeReply, makeFakeModels } from "./fake-models.ts";
 import { conversationTooLong, type Models } from "./models.ts";
-import { radiusModelsLayer } from "./radius-models.ts";
+import { modelsLayer } from "./model-router.ts";
 import type { RunBudget } from "./run-budget.ts";
 
 class Refused extends Schema.TaggedError<
@@ -129,7 +129,7 @@ const run = (
     ),
   );
 
-const start = helper.start({ model: "model-a" });
+const start = helper.start({ model: "radius/model-a" });
 
 const askOnce: Body = Effect.gen(function* () {
   const conversation = yield* start;
@@ -645,7 +645,7 @@ describe("tools", () => {
         }),
     });
     const body: Body = Effect.gen(function* () {
-      const conversation = yield* writer.start({ model: "model-a" });
+      const conversation = yield* writer.start({ model: "radius/model-a" });
       return yield* conversation.ask({ name: "first", prompt: "Begin." });
     }).pipe(Effect.provide(handlers), Effect.orDie);
 
@@ -845,7 +845,7 @@ describe("compaction", () => {
 
   const asking = (...names: ReadonlyArray<string>): Body =>
     Effect.gen(function* () {
-      const conversation = yield* worker.start({ model: "model-a" });
+      const conversation = yield* worker.start({ model: "radius/model-a" });
       for (const name of names)
         yield* conversation.ask({ name, prompt: `Prompt ${name}` });
       return null;
@@ -1155,7 +1155,7 @@ describe("compaction", () => {
     const isRunning = Deferred.makeUnsafe<void>();
     const canEnd = Deferred.makeUnsafe<void>();
     const body: Body = Effect.gen(function* () {
-      const conversation = yield* worker.start({ model: "model-a" });
+      const conversation = yield* worker.start({ model: "radius/model-a" });
       const first = yield* conversation
         .ask({ name: "one", prompt: "Prompt one" })
         .pipe(Effect.forkChild);
@@ -1506,7 +1506,7 @@ describe("compaction", () => {
       { calls: [answer(2)] },
     );
     const body: Body = Effect.gen(function* () {
-      const conversation = yield* worker.start({ model: "model-a" });
+      const conversation = yield* worker.start({ model: "radius/model-a" });
       yield* conversation.ask({ name: "one", prompt: "One" });
       yield* DurableDeferred.await(gate);
       return yield* conversation.ask({ name: "two", prompt: "Two" });
@@ -1530,7 +1530,7 @@ describe("compaction", () => {
       { calls: [answer(2)] },
     );
     const body: Body = Effect.gen(function* () {
-      const conversation = yield* worker.start({ model: "model-a" });
+      const conversation = yield* worker.start({ model: "radius/model-a" });
       yield* conversation.ask({ name: "one", prompt: "One" });
       yield* DurableDeferred.await(gate);
       return yield* conversation.ask({ name: "two", prompt: "Two" });
@@ -1572,7 +1572,7 @@ describe("the options of a conversation", () => {
         { type: "done", reason: "toolUse", usage },
       ]),
     );
-    const models = radiusModelsLayer({ url: radius.url }).pipe(
+    const models = modelsLayer({ radius: radius.url }).pipe(
       Layer.provide(
         ConfigProvider.layer(
           ConfigProvider.fromEnvRecord({ SEGNO_RADIUS_API_KEY: "secret-key" }),
@@ -1590,7 +1590,7 @@ describe("the options of a conversation", () => {
   };
 
   test("the defaults are medium thinking and a short cache", async () => {
-    expect(await requestFor({ model: "model-b" })).toMatchObject({
+    expect(await requestFor({ model: "radius/model-b" })).toMatchObject({
       model: "model-b",
       options: { reasoning: "medium", cacheRetention: "short" },
     });
@@ -1599,7 +1599,7 @@ describe("the options of a conversation", () => {
   test("the workflow can choose both", async () => {
     for (const promptCache of ["short", "long", "none"] as const) {
       const request = await requestFor({
-        model: "model-a",
+        model: "radius/model-a",
         thinking: "high",
         promptCache,
       });

@@ -1,10 +1,11 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
-import { Effect, Layer, Redacted } from "effect";
+import { ConfigProvider, Effect, Layer, Redacted } from "effect";
 import { HttpRouter } from "effect/http";
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Api, Authorization, type CostLimit, Unauthorized } from "../api.ts";
+import { readApiKeys, type ReadApiKeys } from "./api-keys.ts";
 import { boardLayer } from "./board.ts";
 import { Bundles } from "./bundles.ts";
 import { runRelayLayer } from "./run-relay.ts";
@@ -90,6 +91,7 @@ const boardHandlers = (token: Redacted.Redacted) =>
 export const apiLayer = (options: {
   readonly token: Redacted.Redacted;
   readonly defaultCostLimit: CostLimit;
+  readonly readApiKeys: ReadApiKeys;
 }) =>
   HttpRouter.serve(
     HttpApiBuilder.layer(Api).pipe(
@@ -101,16 +103,15 @@ export const apiLayer = (options: {
     ),
   ).pipe(
     Layer.merge(runRelayLayer),
-    Layer.provide(Runs.layer(options.defaultCostLimit)),
+    Layer.provide(Runs.layer(options)),
     Layer.provide(Bundles.layer),
     Layer.provide(TablesLayer),
   );
 
 /** The complete server. It fails to start without a token or without Postgres. */
 export const serverLayer = Layer.unwrap(
-  Effect.map(
-    Settings,
-    ({
+  Effect.gen(function* () {
+    const {
       token,
       databaseUrl,
       hostname,
@@ -118,19 +119,26 @@ export const serverLayer = Layer.unwrap(
       costLimit,
       maxActiveRuns,
       vms,
-      models,
-    }) =>
-      processWorkersLayer({
-        databaseUrl,
-        maxActiveRuns,
-        vms,
-        models,
-      }).pipe(
-        Layer.merge(vmCleanupLayer(vms.socket)),
-        Layer.provideMerge(apiLayer({ token, defaultCostLimit: costLimit })),
-        Layer.provide(BunServices.layer),
-        Layer.provide(PgClient.layer({ url: databaseUrl })),
-        Layer.provide(BunHttpServer.layer({ hostname, port })),
+    } = yield* Settings;
+    const apiKeys = readApiKeys(yield* ConfigProvider.ConfigProvider);
+
+    return processWorkersLayer({
+      databaseUrl,
+      maxActiveRuns,
+      vms,
+      readApiKeys: apiKeys,
+    }).pipe(
+      Layer.merge(vmCleanupLayer(vms.socket)),
+      Layer.provideMerge(
+        apiLayer({
+          token,
+          defaultCostLimit: costLimit,
+          readApiKeys: apiKeys,
+        }),
       ),
-  ),
+      Layer.provide(BunServices.layer),
+      Layer.provide(PgClient.layer({ url: databaseUrl })),
+      Layer.provide(BunHttpServer.layer({ hostname, port })),
+    );
+  }),
 );

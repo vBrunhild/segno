@@ -2,6 +2,7 @@
 import { Effect, Equal, type Layer, Schema } from "effect";
 import { Prompt, type Response, Tool, Toolkit } from "effect/ai";
 import { Models } from "../agent/models.ts";
+import type { ModelName } from "../api.ts";
 
 const tools = Toolkit.make(
   Tool.make("echo", {
@@ -42,7 +43,7 @@ const NOTE = `[Note from the system] Turn 1 is folded. Its summary: you called \
  */
 export const checkModelsContract = <E>(
   layer: Layer.Layer<Models, E>,
-  model: string,
+  model: ModelName,
 ) =>
   Effect.gen(function* () {
     const models = yield* Models;

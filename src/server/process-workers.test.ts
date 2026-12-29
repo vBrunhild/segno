@@ -1,14 +1,21 @@
 import { BunHttpServer, BunServices } from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { Effect, Layer, Option, Redacted, References, Schedule } from "effect";
+import { Effect, Layer, Redacted, References, Schedule } from "effect";
 import { HttpClient } from "effect/http";
 import { SqlClient } from "effect/sql";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ModelSettings } from "../agent/settings.ts";
-import { CostLimit, RequestId, type Run, RunId } from "../api.ts";
+import {
+  type ApiKeyChoice,
+  CostLimit,
+  KeyName,
+  RequestId,
+  type Run,
+  RunId,
+} from "../api.ts";
+import type { SavedApiKeys } from "./api-keys.ts";
 import { testBundle } from "../testing/bundles.ts";
 import { connect } from "../client.ts";
 import { startGuestProgram } from "../testing/guest.ts";
@@ -40,31 +47,33 @@ async function withProcessWorkers<A, E>(
   body: Effect.Effect<A, E, HttpClient.HttpClient | SqlClient.SqlClient>,
   options: {
     readonly vms?: VmSettings;
-    readonly models?: ModelSettings;
+    readonly apiKeys?: () => SavedApiKeys;
     readonly costLimit?: CostLimit;
     readonly maxActiveRuns?: number;
   } = {},
 ): Promise<A> {
   const {
     vms = { socket: "/nonexistent" },
-    models = { radiusApiKey: Option.none() },
+    apiKeys = () => ({}),
     costLimit = CostLimit.make(5),
     maxActiveRuns = 8,
   } = options;
 
   const { url } = await postgres.createDatabase();
   const databaseUrl = Redacted.make(url);
+  const readApiKeys = Effect.sync(apiKeys);
 
   const layer = processWorkersLayer({
     databaseUrl,
     maxActiveRuns,
     vms,
-    models,
+    readApiKeys,
   }).pipe(
     Layer.provideMerge(
       apiLayer({
         token: Redacted.make(TOKEN),
         defaultCostLimit: costLimit,
+        readApiKeys,
       }),
     ),
     Layer.provide(BunServices.layer),
@@ -80,9 +89,10 @@ const submit = Effect.fn("submit")(function* (
   workflow: string,
   options: Pick<TestInput, "kill" | "crash"> & {
     readonly builtWith?: string;
+    readonly apiKeys?: ApiKeyChoice;
   } = {},
 ) {
-  const { builtWith, ...input } = options;
+  const { builtWith, apiKeys = {}, ...input } = options;
   const client = yield* connect(TOKEN);
   const { name } = yield* client.workflows.deploy({
     payload: { code: testBundle(workflow, builtWith) },
@@ -96,6 +106,7 @@ const submit = Effect.fn("submit")(function* (
       source: "test",
       input: { log, ...input },
       again: false,
+      apiKeys,
     },
   });
 
@@ -702,7 +713,7 @@ test("a workflow can use the models and the ID of its worker", async () => {
       return yield* Effect.forEach(runs, ({ id }) => waitFor(id, ...ended));
     }),
     {
-      models: { radiusApiKey: Option.some(Redacted.make("key")) },
+      apiKeys: () => ({ radius: { default: "key" } }),
     },
   );
 
@@ -711,6 +722,92 @@ test("a workflow can use the models and the ID of its worker", async () => {
     "succeeded",
   ]);
   expect(results[0]?.result).not.toEqual(results[1]?.result);
+}, 20_000);
+
+const WORK = KeyName.make("work");
+const HOME = KeyName.make("home");
+
+test("a worker gets only the key that its run chose", async () => {
+  const [work, usual] = await withProcessWorkers(
+    Effect.gen(function* () {
+      const runs = [
+        yield* submit("ShowKeys", { apiKeys: { radius: WORK } }),
+        yield* submit("ShowKeys"),
+      ];
+
+      return yield* Effect.forEach(runs, ({ id }) => waitFor(id, ...ended));
+    }),
+    { apiKeys: () => ({ radius: { default: "key-1", work: "key-2" } }) },
+  );
+
+  expect(work).toMatchObject({
+    apiKeys: { radius: "work" },
+    result: ["SEGNO_RADIUS_API_KEY=key-2"],
+  });
+  expect(usual).toMatchObject({
+    apiKeys: {},
+    result: ["SEGNO_RADIUS_API_KEY=key-1"],
+  });
+}, 20_000);
+
+test("a run without a choice does not use a key with another name", async () => {
+  const run = await withProcessWorkers(
+    Effect.gen(function* () {
+      const { id } = yield* submit("ShowKeys");
+
+      return yield* waitFor(id, ...ended);
+    }),
+    { apiKeys: () => ({ radius: { work: "key" } }) },
+  );
+
+  expect(run.result).toEqual([]);
+}, 20_000);
+
+test("a child run uses the keys of its parent", async () => {
+  const run = await withProcessWorkers(
+    Effect.gen(function* () {
+      const client = yield* connect(TOKEN);
+      yield* client.workflows.deploy({
+        payload: { code: testBundle("ShowKeys") },
+      });
+      const { id } = yield* submit("ShowKeysOfChild", {
+        apiKeys: { radius: WORK },
+      });
+
+      return yield* waitFor(id, ...ended);
+    }),
+    { apiKeys: () => ({ radius: { default: "key-1", work: "key-2" } }) },
+  );
+
+  expect(run.result).toMatchObject({
+    result: ["SEGNO_RADIUS_API_KEY=key-2"],
+  });
+}, 20_000);
+
+test("a new key needs no restart of the server", async () => {
+  let radius: Record<string, string> = { work: "key-1" };
+
+  const result = await withProcessWorkers(
+    Effect.gen(function* () {
+      const early = yield* Effect.flip(
+        submit("ShowKeys", { apiKeys: { radius: HOME } }),
+      );
+      expect(early).toMatchObject({
+        _tag: "UnknownApiKey",
+        provider: "radius",
+        key: "home",
+        saved: ["work"],
+      });
+
+      radius = { ...radius, home: "key-2" };
+      const { id } = yield* submit("ShowKeys", { apiKeys: { radius: HOME } });
+
+      return (yield* waitFor(id, ...ended)).result;
+    }),
+    { apiKeys: () => ({ radius }) },
+  );
+
+  expect(result).toEqual(["SEGNO_RADIUS_API_KEY=key-2"]);
 }, 20_000);
 
 test("a worker does not read the .env file of the server", async () => {
@@ -729,7 +826,7 @@ test("a worker does not read the .env file of the server", async () => {
     );
 
     expect(run.status).toBe("failed");
-    expect(run.failure).toContain("SEGNO_RADIUS_API_KEY");
+    expect(run.failure).toContain("no API key for radius");
   } finally {
     process.chdir(previous);
     await rm(directory, { recursive: true });
@@ -862,7 +959,7 @@ test(
         expect(rows).toMatchObject([
           {
             reply: {
-              model: "model-a",
+              model: "radius/model-a",
               usage: { inputTokens: { cacheRead: 30, cacheWrite: 20 } },
               cost: 0.25,
             },
@@ -1077,7 +1174,7 @@ test(
         const first = { agent: "sender", ask: "work", turn: 1 };
         const second = { ...first, turn: 2 };
         const request = (turn: typeof first, cost: number) => [
-          { _tag: "RequestStarted", ...turn, model: "model-a" },
+          { _tag: "RequestStarted", ...turn, model: "radius/model-a" },
           {
             _tag: "RequestEnded",
             ...turn,

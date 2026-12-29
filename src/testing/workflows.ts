@@ -127,7 +127,7 @@ const useBash = ({ log }: TestInput) => {
       .start({ name: "main", image: "test" })
       .pipe(Effect.orDie);
     const conversation = yield* coder
-      .start({ model: "model-a" })
+      .start({ model: "radius/model-a" })
       .pipe(Effect.provideService(Agent.Checkout, { vm, directory: "/" }));
 
     return yield* conversation.ask({ name: "work", prompt: "Begin." });
@@ -163,7 +163,7 @@ const approveBesideAgent = ({ log }: TestInput) => {
       .start({ name: "main", image: "test" })
       .pipe(Effect.orDie);
     const conversation = yield* coder
-      .start({ model: "model-a" })
+      .start({ model: "radius/model-a" })
       .pipe(Effect.provideService(Agent.Checkout, { vm, directory: "/" }));
 
     const [answer] = yield* Effect.all(
@@ -219,7 +219,7 @@ const useAgent = ({ log, crash }: TestInput) => {
   });
 
   return Effect.gen(function* () {
-    const conversation = yield* sender.start({ model: "model-a" });
+    const conversation = yield* sender.start({ model: "radius/model-a" });
 
     return yield* conversation.ask({ name: "work", prompt: "Begin." });
   }).pipe(Effect.provide([models.layer, tools]));
@@ -432,6 +432,44 @@ const UseAgent = defineWorkflow({
   run: useAgent,
 });
 
+/** Shows the API keys that its worker has. */
+const ShowKeys = defineWorkflow({
+  name: "ShowKeys",
+  description: "Shows the API keys",
+  input: TestInput,
+  output: Schema.Array(Schema.String),
+  sameWork,
+  run: () =>
+    step({
+      name: "show-keys",
+      success: Schema.Array(Schema.String),
+      execute: Effect.sync(() =>
+        Object.entries(process.env)
+          .filter(([name]) => name.includes("API_KEY"))
+          .map(([name, value]) => `${name}=${value}`),
+      ),
+    }),
+});
+
+const ShowKeysOfChild = defineWorkflow({
+  name: "ShowKeysOfChild",
+  description: "Shows the API keys of a child run",
+  input: TestInput,
+  output: Schema.Json,
+  sameWork,
+  run: ({ log }) =>
+    Effect.gen(function* () {
+      const child = yield* startRun({
+        name: "child",
+        workflow: "tests/ShowKeys",
+        input: { log: `${log}-child` },
+      });
+      const { outcome } = yield* waitForAnyRun({ name: "end", runs: [child] });
+
+      return outcome;
+    }),
+});
+
 /** Asks for a model, but sends no request to it. */
 const ShowModel = defineWorkflow({
   name: "ShowModel",
@@ -446,7 +484,7 @@ const ShowModel = defineWorkflow({
       execute: Effect.gen(function* () {
         const models = yield* Models;
         yield* models.languageModel({
-          model: "model-a",
+          model: "radius/model-a",
           thinking: "medium",
           promptCache: "short",
           sessionId: "show",
@@ -612,6 +650,8 @@ export const workflows: ReadonlyArray<DefinedWorkflow> = [
   ApproveBesideAgent,
   UseAgent,
   ShowModel,
+  ShowKeys,
+  ShowKeysOfChild,
   Sleep,
   ApproveTwice,
   Fail,

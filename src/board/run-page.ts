@@ -10,6 +10,7 @@ import {
   setText,
 } from "./dom.ts";
 import {
+  formatApiKeys,
   formatCost,
   formatDollars,
   formatDuration,
@@ -169,6 +170,7 @@ function makeView(context: PageContext, first: ShownRun) {
     facts.set("Duration", formatDuration(run.createdAt, run.endedAt));
     facts.set("Cost", formatCost(run));
     facts.set("Limit", formatDollars(run.costLimit));
+    facts.set("API keys", formatApiKeys(run) || "default");
     facts.set("Turns", String(timeline.turns));
 
     if (run.endedAt !== null && outcome.childElementCount === 0)

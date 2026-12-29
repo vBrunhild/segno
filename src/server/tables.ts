@@ -209,6 +209,16 @@ const addChildRuns = Effect.gen(function* () {
   `;
 });
 
+const addApiKeys = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  // Only the names of the keys.
+  yield* sql`ALTER TABLE runs ADD COLUMN api_keys jsonb NOT NULL DEFAULT '{}'`;
+
+  // Null for a request from an earlier version of Segno.
+  yield* sql`ALTER TABLE model_requests ADD COLUMN model text`;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
@@ -224,6 +234,7 @@ export const TablesLayer = Layer.effectDiscard(
       "0010_add_version_to_runs": addVersionToRuns,
       "0011_allow_runs_without_work_key": allowRunsWithoutWorkKey,
       "0012_add_child_runs": addChildRuns,
+      "0013_add_api_keys": addApiKeys,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

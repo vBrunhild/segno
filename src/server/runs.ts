@@ -4,6 +4,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { SqlClient, type Statement } from "effect/sql";
 import {
   ApprovalNotFound,
+  type ApiKeyChoice,
   type BundleFailed,
   type Conversation,
   type CostLimit,
@@ -18,6 +19,7 @@ import {
   SavedRunEvent,
   type Submission,
   type Trial,
+  type UnknownApiKey,
   type UnknownWorkflow,
   type WorkflowName,
   type WorkflowVersion,
@@ -25,6 +27,7 @@ import {
 import { workOf } from "../bundle-process.ts";
 import { selectNextTimer, selectStepReplies } from "../engine.ts";
 import { insertEvent } from "../run-events.ts";
+import { type ReadApiKeys, requireApiKeys } from "./api-keys.ts";
 import { Bundles } from "./bundles.ts";
 import { conversationOf } from "./conversations.ts";
 import { sendApproval, sendLimitChanged } from "./messages.ts";
@@ -72,10 +75,10 @@ export class Runs extends Context.Service<
       submission: Submission,
     ): Effect.Effect<
       { readonly run: Run; readonly created: boolean },
-      UnknownWorkflow | InvalidInput | BundleFailed
+      UnknownWorkflow | InvalidInput | UnknownApiKey | BundleFailed
     >;
 
-    /** The run records its parent if this submission creates it. */
+    /** The run records its parent if this submission creates it. It uses the keys of its parent. */
     submitChild(
       submission: Submission,
       parentId: RunId,
@@ -89,7 +92,7 @@ export class Runs extends Context.Service<
       trial: Trial,
     ): Effect.Effect<
       { readonly run: Run; readonly created: boolean },
-      InvalidInput | BundleFailed
+      InvalidInput | UnknownApiKey | BundleFailed
     >;
 
     /** Runs in progress first, then ended runs. Newest first in both groups. */
@@ -125,7 +128,10 @@ export class Runs extends Context.Service<
     cancel(id: RunId): Effect.Effect<void, RunNotFound | RunEnded>;
   }
 >()("segno/server/Runs") {
-  static readonly layer = (defaultCostLimit: CostLimit) =>
+  static readonly layer = (options: {
+    readonly defaultCostLimit: CostLimit;
+    readonly readApiKeys: ReadApiKeys;
+  }) =>
     Layer.effect(
       Runs,
       Effect.gen(function* () {
@@ -133,8 +139,18 @@ export class Runs extends Context.Service<
         const bundles = yield* Bundles;
         const services = yield* Effect.context<BunServices.BunServices>();
 
+        const { defaultCostLimit, readApiKeys } = options;
+
+        const checkApiKeys = Effect.fn("Runs.checkApiKeys")(function* (
+          choice: ApiKeyChoice = {},
+        ) {
+          if (Object.keys(choice).length === 0) return;
+
+          yield* requireApiKeys(yield* Effect.orDie(readApiKeys), choice);
+        });
+
         const summaryColumns = sql`${sql.literal(
-          `runs.id, runs.parent_id AS "parentId", runs.workflow, runs.work_key IS NULL AS "isTrial", runs.attempt, runs.status, runs.created_at AS "createdAt", runs.ended_at AS "endedAt",
+          `runs.id, runs.parent_id AS "parentId", runs.workflow, runs.work_key IS NULL AS "isTrial", runs.api_keys AS "apiKeys", runs.attempt, runs.status, runs.created_at AS "createdAt", runs.ended_at AS "endedAt",
           runs.cost_limit AS "costLimit",
           (SELECT coalesce(json_agg(name ORDER BY requested_at, name), '[]') FROM approvals
             WHERE run_id = runs.id AND given_at IS NULL AND runs.ended_at IS NULL) AS "pendingApprovals",
@@ -188,8 +204,8 @@ export class Runs extends Context.Service<
           const [run] = reuse
             ? [latest]
             : yield* sql`
-                INSERT INTO runs (workflow, version, work_key, attempt, status, input, cost_limit, parent_id)
-                VALUES (${name}, ${version}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json, ${costLimit ?? defaultCostLimit}, ${parentId})
+                INSERT INTO runs (workflow, version, work_key, attempt, status, input, cost_limit, parent_id, api_keys)
+                VALUES (${name}, ${version}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json, ${costLimit ?? defaultCostLimit}, ${parentId}, ${JSON.stringify(task.apiKeys ?? {})}::text::jsonb)
                 RETURNING ${columns}
               `.pipe(decodeRuns);
 
@@ -257,7 +273,11 @@ export class Runs extends Context.Service<
         });
 
         return Runs.of({
-          submit: (submission) => submit(submission, null),
+          submit: Effect.fnUntraced(function* (submission) {
+            yield* checkApiKeys(submission.apiKeys);
+
+            return yield* submit(submission, null);
+          }),
           submitChild: (submission, parentId) => submit(submission, parentId),
 
           try: Effect.fn("Runs.try")(function* (trial) {
@@ -266,6 +286,7 @@ export class Runs extends Context.Service<
             );
             if (received) return { run: received, created: false };
 
+            yield* checkApiKeys(trial.apiKeys);
             const work = yield* workOf(trial.code, trial.input).pipe(
               Effect.provide(services),
             );

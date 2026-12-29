@@ -13,7 +13,7 @@ Radius is the first provider, see "Model providers" in `docs/design.md`. Add oth
 - [ ] Anthropic
 - [ ] OpenRouter
 - [ ] Custom providers: a base URL, a key and one of the supported protocols
-- [ ] The `model` that a workflow names also names its provider
+- [x] The `model` that a workflow names also names its provider
 - [ ] Each provider maps `promptCache` to what it supports
 - [ ] Each provider passes the contract tests of the model service
 

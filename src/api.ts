@@ -1,5 +1,5 @@
 /** The HTTP API, shared by the server and its clients. */
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 import {
   HttpApi,
   HttpApiEndpoint,
@@ -64,6 +64,36 @@ export const CostLimit = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(
 );
 export type CostLimit = typeof CostLimit.Type;
 
+export const ModelProvider = Schema.Literals(["radius"]);
+export type ModelProvider = typeof ModelProvider.Type;
+
+/** The provider is before the first `/`. The rest is the name that the provider uses. */
+export const ModelName = Schema.TemplateLiteral([
+  ModelProvider,
+  "/",
+  Schema.NonEmptyString,
+]);
+export type ModelName = typeof ModelName.Type;
+
+export const KeyName = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,39}$/),
+).pipe(Schema.brand("KeyName"));
+export type KeyName = typeof KeyName.Type;
+
+/**
+ * The name of the API key for each provider. Without a choice, a run uses the key `default`.
+ * A struct alone ignores an unknown provider, and a typo would then use the wrong key.
+ */
+export const ApiKeyChoice = Schema.Record(Schema.String, Schema.String)
+  .check(Schema.isPropertyNames(ModelProvider))
+  .pipe(
+    Schema.decodeTo(
+      Schema.Struct({ radius: Schema.optionalKey(KeyName) }),
+      SchemaTransformation.passthroughSubtype(),
+    ),
+  );
+export type ApiKeyChoice = typeof ApiKeyChoice.Type;
+
 export const RunSummary = Schema.Struct({
   id: RunId,
 
@@ -73,6 +103,7 @@ export const RunSummary = Schema.Struct({
 
   /** True if the run uses code that was not deployed for it. */
   isTrial: Schema.Boolean,
+  apiKeys: ApiKeyChoice,
   attempt: Schema.Int,
   status: RunStatus,
 
@@ -221,6 +252,9 @@ export const Submission = Schema.Struct({
 
   /** Start a new run although the last run for the same work succeeded. */
   again: Schema.Boolean,
+
+  /** A run that already does the work keeps its own keys. */
+  apiKeys: Schema.optionalKey(ApiKeyChoice),
 });
 export type Submission = typeof Submission.Type;
 
@@ -230,6 +264,7 @@ export const Trial = Schema.Struct({
   code: Schema.NonEmptyString,
   input: Submission.fields.input,
   source: Submission.fields.source,
+  apiKeys: Submission.fields.apiKeys,
 });
 export type Trial = typeof Trial.Type;
 
@@ -249,6 +284,19 @@ export class InvalidInput extends Schema.TaggedError<
 >()(
   "InvalidInput",
   { workflow: Schema.String, reason: Schema.String },
+  { httpApiStatus: 422 },
+) {}
+
+export class UnknownApiKey extends Schema.TaggedError<
+  UnknownApiKey,
+  { readonly brand: unique symbol }
+>()(
+  "UnknownApiKey",
+  {
+    provider: ModelProvider,
+    key: KeyName,
+    saved: Schema.Array(Schema.String),
+  },
   { httpApiStatus: 422 },
 ) {}
 
@@ -322,12 +370,12 @@ export class Api extends HttpApi.make("segno").add(
       HttpApiEndpoint.post("submit", "/", {
         payload: Submission,
         success: Schema.Struct({ run: Run, created: Schema.Boolean }),
-        error: [UnknownWorkflow, InvalidInput, BundleFailed],
+        error: [UnknownWorkflow, InvalidInput, UnknownApiKey, BundleFailed],
       }),
       HttpApiEndpoint.post("try", "/try", {
         payload: Trial,
         success: Schema.Struct({ run: Run, created: Schema.Boolean }),
-        error: [InvalidInput, BundleFailed],
+        error: [InvalidInput, UnknownApiKey, BundleFailed],
       }),
       HttpApiEndpoint.get("list", "/", { success: Schema.Array(RunSummary) }),
       HttpApiEndpoint.get("get", "/:id", {

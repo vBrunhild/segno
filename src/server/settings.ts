@@ -1,5 +1,4 @@
 import { Config, Schema } from "effect";
-import { ModelSettings } from "../agent/settings.ts";
 import { CostLimit } from "../api.ts";
 import { VmSettings } from "../vm/settings.ts";
 
@@ -31,5 +30,4 @@ export const Settings = Config.all({
     "SEGNO_MAX_ACTIVE_RUNS",
   ).pipe(Config.withDefault(3)),
   vms: VmSettings,
-  models: ModelSettings,
 });

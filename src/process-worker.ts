@@ -4,7 +4,7 @@ import { PgClient } from "@effect/sql-pg";
 import { Config, Effect, Layer, Schedule, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { Models } from "./agent/models.ts";
-import { radiusModelsLayer } from "./agent/radius-models.ts";
+import { modelsLayer } from "./agent/model-router.ts";
 import { RunBudget } from "./agent/run-budget.ts";
 import { RunId } from "./api.ts";
 import {
@@ -125,7 +125,7 @@ export function runProcessWorker(
   const {
     builtWith = Bun.version,
     storage = messageStorageLayer,
-    models = radiusModelsLayer(),
+    models = modelsLayer(),
   } = options;
   const worker = {
     id: ProcessWorkerId.make(crypto.randomUUID()),

@@ -2,6 +2,7 @@
 import { Console, Effect, Schema } from "effect";
 import { Run, RunSummary } from "../api.ts";
 import {
+  formatApiKeys,
   formatCost,
   formatDollars,
   formatDuration,
@@ -31,6 +32,7 @@ export const printRun = Effect.fn("printRun")(function* (value: Run) {
     ["Attempt", String(run.attempt)],
     ...(waits === "" ? [] : [["Waits for", waits.replaceAll("\n", ", ")]]),
     ["Cost", `${formatCost(run)} of ${formatDollars(run.costLimit)}`],
+    ["API keys", formatApiKeys(run) || "default"],
     ["Started", formatTime(run.createdAt)],
     ["Duration", formatDuration(run.createdAt, run.endedAt)],
   ];

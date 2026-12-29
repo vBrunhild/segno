@@ -30,6 +30,12 @@ export function formatDuration(start: string, end: string | null) {
   return `${(Math.floor(milliseconds / 100) / 10).toFixed(1)} s`;
 }
 
+/** Empty if the run uses only the keys with the name `default`. */
+export const formatApiKeys = (run: typeof RunSummary.Encoded) =>
+  Object.entries(run.apiKeys)
+    .map(([provider, name]) => `${provider}/${name}`)
+    .join(", ");
+
 export function formatWaits(run: typeof RunSummary.Encoded) {
   const approvals = run.pendingApprovals.map(
     (approval) => `Approval: ${approval}`,

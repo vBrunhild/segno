@@ -54,6 +54,7 @@ async function withBoard<A, E>(
   const layer = apiLayer({
     token: Redacted.make(TOKEN),
     defaultCostLimit: CostLimit.make(5),
+    readApiKeys: Effect.succeed({}),
   }).pipe(
     Layer.provide(BunServices.layer),
     Layer.provideMerge(PgClient.layer({ url: Redacted.make(url) })),
@@ -448,7 +449,7 @@ test("the page shows the conversation of an agent", () =>
         agent: "worker",
         ask: "fix #1",
         turn: 1,
-        model: "model-a",
+        model: "radius/model-a",
       });
 
       yield* waitForText(view, "worker / fix #1");
