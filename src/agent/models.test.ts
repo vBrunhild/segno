@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { ConfigProvider, Duration, Effect, Layer, Schema } from "effect";
 import { type AiError, Prompt, Tool, Toolkit } from "effect/ai";
+import { modelPricesOf } from "../testing/model-prices.ts";
 import { checkModelsContract } from "../testing/models-contract.ts";
-import { eventStream, startFakeRadius, usage } from "../testing/radius.ts";
+import {
+  eventStream,
+  startFakeProvider,
+  usage,
+} from "../testing/model-provider.ts";
 import { fakeReply, makeFakeModels } from "./fake-models.ts";
 import {
   type ConversationOptions,
@@ -42,9 +47,9 @@ const echoCall = {
   },
 };
 
-let radius: ReturnType<typeof startFakeRadius>;
+let radius: ReturnType<typeof startFakeProvider>;
 beforeEach(() => {
-  radius = startFakeRadius();
+  radius = startFakeProvider();
 });
 afterEach(() => radius.close());
 
@@ -52,6 +57,7 @@ const settings = { SEGNO_RADIUS_API_KEY: "secret-key" };
 
 const layerWith = (env: Record<string, string>, url = radius.url) =>
   modelsLayer({ radius: url }).pipe(
+    Layer.provide(modelPricesOf({})),
     Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
   );
 

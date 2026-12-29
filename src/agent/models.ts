@@ -1,5 +1,5 @@
 import { Context, type Effect, Equal, Schema } from "effect";
-import { AiError, type LanguageModel } from "effect/ai";
+import { AiError, type LanguageModel, Prompt } from "effect/ai";
 import type { ModelName, ModelProvider } from "../api.ts";
 
 export const Thinking = Schema.Literals([
@@ -27,6 +27,23 @@ export interface ConversationOptions {
  * to the model with each result of the message.
  */
 export const TurnLabel = Schema.Struct({ turn: Schema.Int });
+
+const STALE_REASONING = { staleReasoning: true };
+
+/**
+ * For a message from before a fold. A provider can bind reasoning to the messages before it, and
+ * the fold changed them. Such a provider must not get the reasoning again.
+ */
+export const withStaleReasoning = (message: Prompt.Message) =>
+  message.role === "assistant"
+    ? Prompt.assistantMessage({
+        content: message.content,
+        options: { ...message.options, segno: STALE_REASONING },
+      })
+    : message;
+
+export const hasStaleReasoning = (message: Prompt.AssistantMessage) =>
+  Equal.equals(message.options["segno"], STALE_REASONING);
 
 export const missingKey = (provider: ModelProvider) =>
   new AiError.AuthenticationError({

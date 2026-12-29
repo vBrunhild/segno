@@ -10,14 +10,20 @@ updated_at: 2026-12-25T03:50:35Z
 Radius is the first provider, see "Model providers" in `docs/design.md`. Add others when a workflow needs them.
 
 - [ ] OpenAI
-- [ ] Anthropic
+- [x] Anthropic
 - [ ] OpenRouter
 - [ ] Custom providers: a base URL, a key and one of the supported protocols
 - [x] The `model` that a workflow names also names its provider
-- [ ] Each provider maps `promptCache` to what it supports
-- [ ] Each provider passes the contract tests of the model service
+- [x] Each provider maps `promptCache` to what it supports
+- [x] Each provider passes the contract tests of the model service
 
 A provider that reports only tokens needs the price list first (`segno-9m5tt`).
+
+## Thinking after a fold
+
+The Anthropic layer leaves out the thinking from before a fold, because Anthropic refuses it.
+
+- [ ] Check with a real request if Claude models through Radius have the same problem
 
 ## Strict tools
 

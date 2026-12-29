@@ -15,13 +15,23 @@ import { AiError, type Prompt, Tool, Toolkit } from "effect/ai";
 import { TestClock } from "effect/testing";
 import { DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
-import { eventStream, startFakeRadius, usage } from "../testing/radius.ts";
+import { modelPricesOf } from "../testing/model-prices.ts";
+import {
+  eventStream,
+  startFakeProvider,
+  usage,
+} from "../testing/model-provider.ts";
 import { RunEvents } from "../run-events.ts";
 import { unlimitedBudgetLayer } from "../testing/run-budget.ts";
 import { makeFakeRunEvents } from "../testing/run-events.ts";
 import * as Agent from "./agent.ts";
 import { type FakeRequest, fakeReply, makeFakeModels } from "./fake-models.ts";
-import { conversationTooLong, type Models } from "./models.ts";
+import {
+  conversationTooLong,
+  hasStaleReasoning,
+  type Models,
+  withStaleReasoning,
+} from "./models.ts";
 import { modelsLayer } from "./model-router.ts";
 import type { RunBudget } from "./run-budget.ts";
 
@@ -894,6 +904,23 @@ describe("compaction", () => {
     expect(results).toEqual(calls);
   };
 
+  test("only the reasoning from before the fold is stale", async () => {
+    const models = scripted(
+      ...looks(5),
+      { calls: [compress([1, 2, "Read both files."])] },
+      ...looks(1),
+      { calls: [answer(1)] },
+    );
+
+    await run(models.layer, asking("one"), longLooks);
+
+    const stale = messagesOf(models.requests[7])
+      .filter((message) => message.role === "assistant")
+      .map((message) => hasStaleReasoning(message));
+    // The turns 3 to 7. The model wrote the summary in turn 6.
+    expect(stale).toEqual([true, true, true, true, false]);
+  });
+
   test("a note replaces the folded turns, and the rest stays", async () => {
     const models = scripted(
       ...looks(5),
@@ -912,7 +939,9 @@ describe("compaction", () => {
       ...turns(3, 6),
     ]);
     expect(after.slice(0, 2)).toEqual(before.slice(0, 2));
-    expect(after.slice(3, 9)).toEqual(before.slice(6));
+    expect(after.slice(3, 9)).toEqual(
+      before.slice(6).map((message) => withStaleReasoning(message)),
+    );
     expect(JSON.stringify(after).split("Read both files.")).toHaveLength(2);
     expect(lastResults(models.requests[6])).toEqual([
       {
@@ -1548,9 +1577,9 @@ describe("compaction", () => {
 });
 
 describe("the options of a conversation", () => {
-  let radius: ReturnType<typeof startFakeRadius>;
+  let radius: ReturnType<typeof startFakeProvider>;
   beforeEach(() => {
-    radius = startFakeRadius();
+    radius = startFakeProvider();
   });
   afterEach(() => radius.close());
 
@@ -1573,6 +1602,7 @@ describe("the options of a conversation", () => {
       ]),
     );
     const models = modelsLayer({ radius: radius.url }).pipe(
+      Layer.provide(modelPricesOf({})),
       Layer.provide(
         ConfigProvider.layer(
           ConfigProvider.fromEnvRecord({ SEGNO_RADIUS_API_KEY: "secret-key" }),

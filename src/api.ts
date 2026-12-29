@@ -64,7 +64,7 @@ export const CostLimit = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(
 );
 export type CostLimit = typeof CostLimit.Type;
 
-export const ModelProvider = Schema.Literals(["radius"]);
+export const ModelProvider = Schema.Literals(["anthropic", "radius"]);
 export type ModelProvider = typeof ModelProvider.Type;
 
 /** The provider is before the first `/`. The rest is the name that the provider uses. */
@@ -88,7 +88,10 @@ export const ApiKeyChoice = Schema.Record(Schema.String, Schema.String)
   .check(Schema.isPropertyNames(ModelProvider))
   .pipe(
     Schema.decodeTo(
-      Schema.Struct({ radius: Schema.optionalKey(KeyName) }),
+      Schema.Struct({
+        anthropic: Schema.optionalKey(KeyName),
+        radius: Schema.optionalKey(KeyName),
+      }),
       SchemaTransformation.passthroughSubtype(),
     ),
   );

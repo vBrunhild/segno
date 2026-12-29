@@ -194,11 +194,11 @@ A new limit that is not higher than the cost changes nothing: the run stays susp
 
 Radius reports the cost of each reply in dollars, and Segno saves that cost. Other providers can report only tokens. For them, Segno calculates the cost:
 
-1. The server downloads the price list from `https://models.dev/api.json` each day and saves it in Postgres. If the download fails, Segno keeps the last list and shows its age.
-2. The worker calculates the cost of each model reply. It saves the cost and the prices in the same step as the reply.
+1. The server downloads the price list from `https://models.dev/api.json` each day and saves it in Postgres. If the download fails, Segno keeps the saved prices, writes a warning with their age to the log and tries again after 10 minutes. A model that is no longer in the list keeps its last price.
+2. The worker calculates the cost of each model reply. It saves the cost in the same step as the reply. The calculation uses the higher prices that some models have for long requests. A write to the `long` prompt cache costs twice the input price, because the list has only the price of the `short` one.
 3. If a worker dies during a request, the provider can bill a reply that Segno never received. Segno then shows the cost of the run as incomplete. The same is true for a request that ended with an error, unless the provider refused it before a model read it, for example because of a rate limit.
 
-If the provider reports no cost, and the model has no price in the list or in the settings, the run does not start. A calculated cost does not include discounts or taxes.
+If the provider reports no cost and the model has no price, the run fails before it sends its first request to that model. A calculated cost does not include discounts or taxes.
 
 ### Concurrency
 
@@ -257,9 +257,11 @@ Segno runs the agent loop itself with `effect/ai`. The loop runs in the worker.
 
 ### Model providers
 
-The first version uses [Radius](https://radius.earendil.com/), a gateway to the models of many labs. OpenAI, Anthropic, OpenRouter and custom providers come later. The loop does not know the provider, so a new provider changes only the layer that sends requests.
+Segno can use [Radius](https://radius.earendil.com/), a gateway to the models of many labs, and the API of Anthropic. OpenAI, OpenRouter and custom providers come later. The loop does not know the provider, so a new provider changes only the layer that sends requests.
 
 - Radius has its own protocol, `POST /v1/messages`, which streams the reply. Segno has a small client for it, and does not use the packages of Pi.
+- Segno also has its own client for the Messages API of Anthropic. The package `@effect/ai-anthropic` does not stream the replies that Segno waits for, and it does not tell when a conversation is too long. The client supports the models with adaptive thinking, from version 4.6.
+- Anthropic binds the thinking of a model to the messages before it, and a fold changes them. So Segno sends the thinking from before the last fold no longer to Anthropic. The rest of those turns stays.
 - A reply counts only after its last event. If the stream ends early, the request failed.
 - Name a fixed model in the workflow, not a virtual model of Radius. A virtual model can change to another model during a conversation.
 
@@ -384,7 +386,7 @@ The conversation stays after an error. The workflow can continue it with another
 | Prompt of an `ask` | The prompt of the workflow |
 | Start of a tool call | The ID of the worker that started it |
 | Check of the cost limit | If the next request is allowed |
-| Model reply | The complete reply, the reason why it ended, the model, the tokens and the cost. Also the prices, if Segno calculated the cost |
+| Model reply | The complete reply, the reason why it ended, the model, the tokens and the cost |
 | Tool result | The result that the agent gets, and if it is an error |
 
 Segno does not save the conversation itself. After a restart, the workflow runs again from the start, and the saved steps build the same conversation. The instructions and the tools cannot change, because they are in the bundle.
@@ -613,7 +615,7 @@ A bundle contains the code of its worker, so an old bundle must work with a new 
 - **Other tables:** `approvals`, `run_events`, `model_requests`, `cost_limit_checks`, `virtual_machines`, `child_runs`, `child_run_waits`, `runs_v1_messages` and `runs_v1_replies`.
 - **Lock:** the advisory lock `segno/run/<id>`.
 - **Signals:** `approval/<name>`, `cost-limit/<check>` and `child-run/<check>`.
-- **Environment variables:** `SEGNO_RUN_ID`, `SEGNO_DATABASE_URL`, `SEGNO_VMD_SOCKET`, `SEGNO_RADIUS_API_KEY`, `PATH` and `HOME`.
+- **Environment variables:** `SEGNO_RUN_ID`, `SEGNO_DATABASE_URL`, `SEGNO_VMD_SOCKET`, `SEGNO_ANTHROPIC_API_KEY`, `SEGNO_RADIUS_API_KEY`, `PATH` and `HOME`.
 - **Modes, the first argument of the program:** `describe`, `work-key` and `run`. The first two write their answer as JSON on the last line of stdout. `work-key` reads the input as JSON from stdin.
 - **Exit codes of `run`:** 0 if the run ended or waits, 3 if another worker has the run. Each other code is a crash.
 
@@ -693,7 +695,7 @@ A source with input from other people, such as GitHub issues, needs an authoriza
 | An Effect upgrade changes the run tables while old runs are unfinished | Give each layout its own table prefix. Not tested yet. |
 | Segno must write its own agent loop and compaction | Start with a small set of tools. Compaction uses a design that others have tested, and an experiment compares it with the full context. |
 | A package does not work inside a bundle | Effect works, see [Spikes](#spikes). Packages with native or WebAssembly files are not tested. |
-| The price list is wrong or not available | Save the prices with each reply. The settings can set a price. |
+| The price list is wrong or not available | Save the cost with each reply, so a new list does not change it. Keep the last prices if a download fails. |
 | A new server does not work with an old bundle | Keep the shared tables small and compatible. Stop the run with a clear reason. |
 
 ## Spikes

@@ -2,6 +2,7 @@
 import { BunHttpClient } from "@effect/platform-bun";
 import { Effect, Layer } from "effect";
 import type { ModelProvider } from "../api.ts";
+import { makeAnthropicModels } from "./anthropic-models.ts";
 import { Models, type ProviderModels } from "./models.ts";
 import { makeRadiusModels } from "./radius-models.ts";
 
@@ -13,6 +14,7 @@ export const modelsLayer = (
     Models,
     Effect.gen(function* () {
       const providers: Record<ModelProvider, ProviderModels> = {
+        anthropic: yield* makeAnthropicModels(urls.anthropic),
         radius: yield* makeRadiusModels(urls.radius),
       };
 

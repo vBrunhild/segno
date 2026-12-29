@@ -25,7 +25,7 @@ The module already contains `segno-vmd`, so remove an earlier import of its own 
 segno setup
 ```
 
-It asks for the API key of Radius and saves it in the keyring of your desktop, together with a new token for the server. The server starts with your desktop. After the first setup, it starts within 10 seconds. Then open the live board:
+It saves a new token for the server in the keyring of your desktop. The server starts with your desktop. After the first setup, it starts within 10 seconds. Then open the live board:
 
 ```bash
 segno board
@@ -64,7 +64,8 @@ Agents need an API key of a model provider. A provider can have several keys wit
 ```bash
 segno key add radius default
 segno key add radius work
-segno submit <name> <input> --key radius=work
+segno key add anthropic work
+segno submit <name> <input> --key anthropic=work
 ```
 
 A run without `--key` uses the key with the name `default`. If no key has this name, each run must choose one. `segno key list` shows the names, and `segno key remove` deletes a key. A new key needs no restart.

@@ -1,4 +1,8 @@
-import { BunHttpServer, BunServices } from "@effect/platform-bun";
+import {
+  BunHttpClient,
+  BunHttpServer,
+  BunServices,
+} from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
 import { ConfigProvider, Effect, Layer, Redacted } from "effect";
 import { HttpRouter } from "effect/http";
@@ -8,6 +12,7 @@ import { Api, Authorization, type CostLimit, Unauthorized } from "../api.ts";
 import { readApiKeys, type ReadApiKeys } from "./api-keys.ts";
 import { boardLayer } from "./board.ts";
 import { Bundles } from "./bundles.ts";
+import { modelPricesLayer } from "./model-prices.ts";
 import { runRelayLayer } from "./run-relay.ts";
 import { Runs } from "./runs.ts";
 import { Settings } from "./settings.ts";
@@ -129,6 +134,7 @@ export const serverLayer = Layer.unwrap(
       readApiKeys: apiKeys,
     }).pipe(
       Layer.merge(vmCleanupLayer(vms.socket)),
+      Layer.merge(modelPricesLayer.pipe(Layer.provide(BunHttpClient.layer))),
       Layer.provideMerge(
         apiLayer({
           token,

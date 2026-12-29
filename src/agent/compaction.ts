@@ -1,6 +1,7 @@
 /** The messages of a conversation. The agent can fold its finished turns into a summary. */
 import { Result, Schema } from "effect";
 import { Prompt, Tool } from "effect/ai";
+import { withStaleReasoning } from "./models.ts";
 
 const RECENT_TURNS = 3;
 const SMALLEST_FOLD = 5_000;
@@ -231,7 +232,15 @@ export const makeTranscript = (instructions: string) => {
     if (entry._tag === "Request") return [entry.message];
 
     const fold = folds.find((candidate) => isInside(entry.number, candidate));
-    if (fold === undefined) return entry.messages;
+    if (fold === undefined) {
+      const isBeforeFold = folds.some(
+        ({ summaryTurn }) => entry.number <= summaryTurn,
+      );
+
+      return isBeforeFold
+        ? entry.messages.map((message) => withStaleReasoning(message))
+        : entry.messages;
+    }
     if (entry.number !== fold.first) return [];
 
     return [

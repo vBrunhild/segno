@@ -1,7 +1,7 @@
 /** Asks a model the same questions through each implementation of `Models`. */
 import { Effect, Equal, type Layer, Schema } from "effect";
 import { Prompt, type Response, Tool, Toolkit } from "effect/ai";
-import { Models } from "../agent/models.ts";
+import { Models, withStaleReasoning } from "../agent/models.ts";
 import type { ModelName } from "../api.ts";
 
 const tools = Toolkit.make(
@@ -126,7 +126,7 @@ export const checkModelsContract = <E>(
     const third = yield* ask([
       ...question,
       Prompt.userMessage({ content: [Prompt.textPart({ text: NOTE })] }),
-      ...second.messages,
+      ...second.messages.map((message) => withStaleReasoning(message)),
       toolResult(second.call, 2, "fold"),
     ]);
     yield* expectTrue(

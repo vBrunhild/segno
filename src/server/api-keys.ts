@@ -19,6 +19,7 @@ import {
 const NamedKeys = Schema.Record(KeyName, Schema.NonEmptyString);
 
 export const SavedApiKeys = Schema.Struct({
+  anthropic: Schema.optionalKey(NamedKeys),
   radius: Schema.optionalKey(NamedKeys),
 });
 export type SavedApiKeys = typeof SavedApiKeys.Type;

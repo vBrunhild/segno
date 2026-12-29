@@ -5,6 +5,7 @@ import { Config, Effect, Layer, Schedule, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { Models } from "./agent/models.ts";
 import { modelsLayer } from "./agent/model-router.ts";
+import { ModelPrices } from "./agent/model-prices.ts";
 import { RunBudget } from "./agent/run-budget.ts";
 import { RunId } from "./api.ts";
 import {
@@ -119,7 +120,7 @@ export function runProcessWorker(
     /** The version of Bun that built the program. */
     readonly builtWith?: string;
     readonly storage?: typeof messageStorageLayer;
-    readonly models?: Layer.Layer<Models, Config.ConfigError>;
+    readonly models?: Layer.Layer<Models, Config.ConfigError, ModelPrices>;
   } = {},
 ): void {
   const {
@@ -166,6 +167,7 @@ export function runProcessWorker(
           Layer.provide(RunBudget.layer(runId)),
           Layer.provide(RunEvents.layer(runId)),
           Layer.provide(models),
+          Layer.provide(ModelPrices.layer),
           Layer.provide(Layer.succeed(ProcessWorker, worker)),
           Layer.provide(BunServices.layer),
         ),

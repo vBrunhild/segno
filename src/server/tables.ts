@@ -219,6 +219,18 @@ const addApiKeys = Effect.gen(function* () {
   yield* sql`ALTER TABLE model_requests ADD COLUMN model text`;
 });
 
+const addModelPrices = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`
+    CREATE TABLE model_prices (
+      model text PRIMARY KEY,
+      price json NOT NULL,
+      saved_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
@@ -235,6 +247,7 @@ export const TablesLayer = Layer.effectDiscard(
       "0011_allow_runs_without_work_key": allowRunsWithoutWorkKey,
       "0012_add_child_runs": addChildRuns,
       "0013_add_api_keys": addApiKeys,
+      "0014_add_model_prices": addModelPrices,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

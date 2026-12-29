@@ -1,4 +1,4 @@
-/** A local server in the place of Radius. */
+/** A local server in the place of a model provider. */
 import type { Schema } from "effect";
 
 export const eventStream = (events: ReadonlyArray<Schema.Json>) =>
@@ -7,6 +7,7 @@ export const eventStream = (events: ReadonlyArray<Schema.Json>) =>
     { headers: { "content-type": "text/event-stream" } },
   );
 
+/** In the last event of Radius. */
 export const usage = {
   input: 10,
   output: 5,
@@ -16,14 +17,17 @@ export const usage = {
   cost: { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0, total: 0.3 },
 };
 
-export function startFakeRadius() {
+export function startFakeProvider() {
   const requests: Array<{ readonly headers: Headers; readonly body: any }> = [];
   const nextAnswers: Array<Response> = [];
 
   const server = Bun.serve({
     port: 0,
     fetch: async (request) => {
-      requests.push({ headers: request.headers, body: await request.json() });
+      requests.push({
+        headers: request.headers,
+        body: request.method === "GET" ? undefined : await request.json(),
+      });
 
       return (
         nextAnswers.shift() ??

@@ -1,9 +1,14 @@
 /**
- * Sends paid requests to Radius and starts a VM with the running segno-vmd.
+ * Sends paid requests to the provider and starts a VM with the running segno-vmd.
  * The workflow uses the image with the name "test":
- * `bun run src/testing/real-agent/check.ts radius/<model name>`
+ * `bun run src/testing/real-agent/check.ts <provider>/<model name>`
  */
-import { BunHttpServer, BunRuntime, BunServices } from "@effect/platform-bun";
+import {
+  BunHttpClient,
+  BunHttpServer,
+  BunRuntime,
+  BunServices,
+} from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
 import {
   ConfigProvider,
@@ -20,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CostLimit, RequestId } from "../../api.ts";
 import { readApiKeys } from "../../server/api-keys.ts";
+import { updatePrices } from "../../server/model-prices.ts";
 import { processWorkersLayer } from "../../server/process-workers.ts";
 import { apiLayer } from "../../server/server.ts";
 import { deleteUnusedDisks } from "../../server/vm-cleanup.ts";
@@ -34,6 +40,7 @@ const SOCKET = "/run/segno-vmd/vmd.sock";
 
 const check = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  yield* updatePrices().pipe(Effect.provide(BunHttpClient.layer));
   const client = yield* connect(TOKEN);
   const log = join(mkdtempSync(join(tmpdir(), "segno-real-")), "log");
 

@@ -1,12 +1,10 @@
 /** Sends the requests of agents to Radius, in the message format of Pi. */
 import {
-  Clock,
   Config,
   Effect,
   Option,
   Predicate,
   Redacted,
-  Result,
   Schema,
   Stream,
 } from "effect";
@@ -17,21 +15,24 @@ import {
   type Response,
   Tool,
 } from "effect/ai";
-import { Sse } from "effect/encoding";
 import {
-  Headers,
   HttpClient,
-  type HttpClientError,
   HttpClientRequest,
   type HttpClientResponse,
 } from "effect/http";
 import {
-  conversationTooLong,
   missingKey,
   type ProviderModels,
   type ProviderOptions,
-  TurnLabel,
 } from "./models.ts";
+import {
+  invalidReply,
+  readData,
+  reasonFromHttpError,
+  reasonFromMessage,
+  reasonFromResponse,
+  turnLabelBlocks,
+} from "./provider-http.ts";
 import { KEY_SETTING } from "./settings.ts";
 
 const RADIUS_URL = "https://radius.pi.dev/v1/messages";
@@ -135,14 +136,6 @@ const decodePartMetadata = Schema.decodeUnknownOption(PartMetadata);
 
 const metadataOf = (part: Prompt.AssistantMessagePart) =>
   Option.getOrUndefined(decodePartMetadata(part.options["radius"]));
-
-const decodeTurnLabel = Schema.decodeUnknownOption(TurnLabel);
-
-const turnLabelBlocks = (message: Prompt.ToolMessage) =>
-  Option.match(decodeTurnLabel(message.options["segno"]), {
-    onNone: () => [],
-    onSome: ({ turn }) => [{ type: "text", text: `[Turn ${turn}]` }],
-  });
 
 const failure = (reason: AiError.AiErrorReason) =>
   AiError.make({ module: "RadiusModels", method: "generateText", reason });
@@ -344,125 +337,15 @@ const toRequestBody = (
   options: { reasoning: thinking, cacheRetention: promptCache, sessionId },
 });
 
-const QUOTA =
-  /insufficient_quota|quota|billing|available balance|insufficient balance/i;
-const TOO_LONG =
-  /prompt (?:is )?too long|input is too long|exceeds max length|request_too_large|context[ _]window|context[ _]length|context size|exceed context limit|range of input length|maximum (?:prompt length|allowed input length)|(?:input|prompt) token count.*exceeds|reduce the length of the messages|model token limit|^413\b/i;
-const RATE_LIMIT = /rate.?limit|too many requests/i;
-const CONTENT_POLICY =
-  /content_filter|content filter|content policy|refused to complete|stopped with: sensitive/i;
-const TEMPORARY =
-  /overloaded|rate.?limit|too many requests|\b(429|500|502|503|504|529)\b|time.?d? ?out|network|connection|unavailable|server.?error|internal.?error|terminated|upstream|ended without|interrupted/i;
-
-/** A rate limit can also count input tokens, but a retry helps then. */
-const isTooLong = (description: string) =>
-  TOO_LONG.test(description) && !RATE_LIMIT.test(description);
-
-/** An error inside the stream has no code, only a message. */
-const reasonFromMessage = (description: string): AiError.AiErrorReason => {
-  if (QUOTA.test(description))
-    return new AiError.QuotaExhaustedError({
-      metadata: { radius: { description } },
-    });
-  if (isTooLong(description)) return conversationTooLong(description);
-  if (CONTENT_POLICY.test(description))
-    return new AiError.ContentPolicyError({ description });
-  if (TEMPORARY.test(description))
-    return new AiError.InternalProviderError({ description });
-
-  return new AiError.UnknownError({ description });
-};
-
-const decodeErrorBody = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({ error: Schema.Struct({ message: Schema.String }) }),
-  ),
-);
-
-const retryAfterOf = Effect.fn("retryAfterOf")(function* (
-  response: HttpClientResponse.HttpClientResponse,
-) {
-  const header = response.headers["retry-after"];
-  if (header === undefined) return undefined;
-
-  const retryAfter = Headers.parseRetryAfter(header);
-  if (Result.isFailure(retryAfter)) return undefined;
-
-  return Headers.retryAfterDelay(
-    retryAfter.success,
-    yield* Clock.currentTimeMillis,
-  );
-});
-
-const reasonFromResponse = Effect.fn("reasonFromResponse")(function* (
-  response: HttpClientResponse.HttpClientResponse,
-) {
-  const { status } = response;
-  const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
-  const description = Option.match(decodeErrorBody(body), {
-    onNone: () => `Radius answered with status ${status}`,
-    onSome: ({ error }) => error.message,
-  });
-
-  if (status === 413) return conversationTooLong(description);
-  if (status !== 429)
-    return isTooLong(description)
-      ? conversationTooLong(description)
-      : AiError.reasonFromHttpStatus({ status, description });
-
-  if (QUOTA.test(description)) return reasonFromMessage(description);
-
-  return new AiError.RateLimitError({
-    retryAfter: yield* retryAfterOf(response),
-    metadata: { radius: { description } },
-  });
-});
-
-const reasonFromHttpError = ({ reason }: HttpClientError.HttpClientError) =>
-  "response" in reason
-    ? new AiError.InternalProviderError({
-        description: `The reply was interrupted: ${reason.message}`,
-      })
-    : AiError.NetworkError.fromRequestError(reason);
-
 const readEvents = (response: HttpClientResponse.HttpClientResponse) =>
-  Stream.suspend(() => {
-    let received: Array<string> = [];
-    // `Sse.decode` ends the stream at a `retry:` line, so this uses its parser.
-    const parser = Sse.makeParser((event) => {
-      if (event._tag === "Event") received.push(event.data.trim());
-    });
-
-    return response.stream.pipe(
-      Stream.mapError((error) => failure(reasonFromHttpError(error))),
-      Stream.decodeText(),
-      Stream.mapEffect((text) => {
-        received = [];
-        const error = parser.feed(text);
-
-        return error === undefined
-          ? Effect.succeed(received)
-          : Effect.fail(
-              failure(
-                new AiError.InvalidOutputError({ description: error.message }),
-              ),
-            );
-      }),
-      Stream.flatMap((events) => Stream.fromIterable(events)),
-    );
-  }).pipe(
-    Stream.filter((data) => data !== "" && data !== "[DONE]"),
+  readData(response).pipe(
+    Stream.filter((data) => data !== "[DONE]"),
     Stream.mapEffect((data) =>
-      decodeEvent(data).pipe(
-        Effect.mapError((error) =>
-          failure(
-            new AiError.InvalidOutputError({ description: error.message }),
-          ),
-        ),
-      ),
+      decodeEvent(data).pipe(Effect.mapError((error) => invalidReply(error))),
     ),
     // Radius can keep the connection open after the last event.
     Stream.takeUntil((event) => isDone(event) || isFailed(event)),
+    Stream.mapError((reason) => failure(reason)),
   );
 
 const readReply = Effect.fn("readReply")(function* (
@@ -517,7 +400,9 @@ export const makeRadiusModels = Effect.fn("makeRadiusModels")(function* (
               Effect.mapError((error) => failure(reasonFromHttpError(error))),
             );
             if (response.status !== 200)
-              return yield* failure(yield* reasonFromResponse(response));
+              return yield* failure(
+                yield* reasonFromResponse("Radius", response),
+              );
 
             return yield* readReply(response);
           },
