@@ -192,6 +192,8 @@ Segno checks the limit before each request to a model. When the run reaches the 
 
 A new limit that is not higher than the cost changes nothing: the run stays suspended. While a run is suspended, its VM is stopped, as during an approval.
 
+A conversation can instead fail with `CostLimitReached`: `start({ model, atCostLimit: "fail" })`. Use this in a run that nobody watches, for example a child run of a queue.
+
 Radius reports the cost of each reply in dollars, and Segno saves that cost. Other providers can report only tokens. For them, Segno calculates the cost:
 
 1. The server downloads the price list from `https://models.dev/api.json` each day and saves it in Postgres. If the download fails, Segno keeps the saved prices, writes a warning with their age to the log and tries again after 10 minutes. A model that is no longer in the list keeps its last price.

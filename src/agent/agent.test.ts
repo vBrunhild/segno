@@ -33,7 +33,7 @@ import {
   withStaleReasoning,
 } from "./models.ts";
 import { modelsLayer } from "./model-router.ts";
-import type { RunBudget } from "./run-budget.ts";
+import { RunBudget } from "./run-budget.ts";
 
 class Refused extends Schema.TaggedError<
   Refused,
@@ -332,6 +332,28 @@ describe("a conversation", () => {
 });
 
 describe("limits", () => {
+  test("a conversation can fail at the cost limit instead of a wait", async () => {
+    const models = scripted();
+    const body: Body = Effect.gen(function* () {
+      const conversation = yield* helper.start({
+        model: "radius/model-a",
+        atCostLimit: "fail",
+      });
+
+      return yield* conversation.ask({ name: "first", prompt: "Count." });
+    }).pipe(
+      Effect.provideService(RunBudget, {
+        allowsRequest: () => Effect.succeed(false),
+        record: (_request, send) => send,
+      }),
+      Effect.catchTag("CostLimitReached", ({ agent }) => Effect.succeed(agent)),
+      Effect.orDie,
+    );
+
+    expect(await run(models.layer, body)).toBe("helper");
+    expect(models.requests).toEqual([]);
+  });
+
   test("nothing of a cut-off reply runs", async () => {
     const looks: Array<string> = [];
     const models = scripted(

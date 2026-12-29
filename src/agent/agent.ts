@@ -59,6 +59,12 @@ export class ConversationTooLong extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ConversationTooLong", { agent: Schema.String, reason: Schema.String }) {}
 
+/** The run is at its cost limit, and the conversation has `atCostLimit: "fail"`. */
+export class CostLimitReached extends Schema.TaggedError<
+  CostLimitReached,
+  { readonly brand: unique symbol }
+>()("CostLimitReached", { agent: Schema.String }) {}
+
 const RequestError = Schema.Union([
   ModelFailed,
   ReplyRefused,
@@ -71,6 +77,7 @@ export const AskError = Schema.Union([
   ReplyCutOff,
   TooManyTurns,
   ConversationTooLong,
+  CostLimitReached,
 ]);
 export type AskError = typeof AskError.Type;
 
@@ -168,6 +175,9 @@ export interface Conversation<Answer> {
  * body and replays it, so a step that is not saved yet would run a second time.
  */
 
+/** `wait` suspends the run until a person sets a higher limit. */
+export type AtCostLimit = "wait" | "fail";
+
 interface Turn {
   readonly agent: string;
   readonly ask: string;
@@ -214,10 +224,12 @@ const withRetries = Effect.fn("Agent.withRetries")(function* <A, R>(
   return yield* send;
 });
 
-/** Suspends the run while it is at its cost limit. */
-const waitForBudget = Effect.fn("Agent.waitForBudget")(function* (
-  step: string,
-) {
+const checkBudget = Effect.fn("Agent.checkBudget")(function* (options: {
+  readonly step: string;
+  readonly agent: string;
+  readonly atCostLimit: AtCostLimit;
+}) {
+  const { step, agent, atCostLimit } = options;
   const budget = yield* RunBudget;
 
   for (let attempt = 1; ; attempt++) {
@@ -228,6 +240,7 @@ const waitForBudget = Effect.fn("Agent.waitForBudget")(function* (
       execute: budget.allowsRequest(check),
     }).pipe(Effect.uninterruptible);
     if (isAllowed) return;
+    if (atCostLimit === "fail") return yield* new CostLimitReached({ agent });
 
     yield* DurableDeferred.await(limitChangedSignal(check));
   }
@@ -238,15 +251,16 @@ const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
   readonly conversation: ConversationOptions;
   readonly messages: ReadonlyArray<Prompt.Message>;
   readonly toolkit: Toolkit.WithHandler<{}>;
+  readonly atCostLimit: AtCostLimit;
 }) {
-  const { turn, conversation, messages, toolkit } = options;
+  const { turn, conversation, messages, toolkit, atCostLimit } = options;
   const { agent } = turn;
   const { model } = conversation;
   const step = `${stepOf(turn)}/request`;
   const models = yield* Models;
   const budget = yield* RunBudget;
   const events = yield* RunEvents;
-  yield* waitForBudget(step);
+  yield* checkBudget({ step, agent, atCostLimit });
 
   return yield* Activity.make({
     name: step,
@@ -473,12 +487,18 @@ export function make<
     readonly model: ModelName;
     readonly thinking?: Thinking;
     readonly promptCache?: PromptCache;
+    readonly atCostLimit?: AtCostLimit;
   }): Effect.fn.Return<
     Conversation<Answer["Type"]>,
     never,
     Models | RunBudget | RunEvents | ProcessWorker | ToolServices<Tools>
   > {
-    const { model, thinking = "medium", promptCache = "short" } = options;
+    const {
+      model,
+      thinking = "medium",
+      promptCache = "short",
+      atCostLimit = "wait",
+    } = options;
     const services = yield* Effect.context<
       Models | RunBudget | RunEvents | ProcessWorker | ToolServices<Tools>
     >();
@@ -537,6 +557,7 @@ export function make<
           conversation,
           messages: transcript.messages(),
           toolkit: offered,
+          atCostLimit,
         });
 
         if (reply.finishReason === "content-filter")
