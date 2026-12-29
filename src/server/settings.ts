@@ -23,6 +23,13 @@ export const Settings = Config.all({
   costLimit: Config.schema(CostLimit, "SEGNO_COST_LIMIT").pipe(
     Config.withDefault(CostLimit.make(5)),
   ),
+  maxActiveRuns: Config.schema(
+    Schema.NumberFromString.check(
+      Schema.isInt(),
+      Schema.isGreaterThanOrEqualTo(1),
+    ),
+    "SEGNO_MAX_ACTIVE_RUNS",
+  ).pipe(Config.withDefault(3)),
   vms: VmSettings,
   models: ModelSettings,
 });

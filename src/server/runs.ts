@@ -27,7 +27,7 @@ import { selectNextTimer, selectStepReplies } from "../engine.ts";
 import { insertEvent } from "../run-events.ts";
 import { Bundles } from "./bundles.ts";
 import { conversationOf } from "./conversations.ts";
-import { sendApproval, sendCancel, sendLimitChanged } from "./messages.ts";
+import { sendApproval, sendLimitChanged } from "./messages.ts";
 
 const dates = {
   createdAt: Schema.DateTimeUtcFromDate,
@@ -75,6 +75,15 @@ export class Runs extends Context.Service<
       UnknownWorkflow | InvalidInput | BundleFailed
     >;
 
+    /** The run records its parent if this submission creates it. */
+    submitChild(
+      submission: Submission,
+      parentId: RunId,
+    ): Effect.Effect<
+      { readonly run: Run; readonly created: boolean },
+      UnknownWorkflow | InvalidInput | BundleFailed
+    >;
+
     /** `created` is false if the server already received this request. */
     try(
       trial: Trial,
@@ -112,7 +121,7 @@ export class Runs extends Context.Service<
       costLimit: CostLimit,
     ): Effect.Effect<void, RunNotFound | RunEnded>;
 
-    /** Returns when the request is saved. A worker then runs the finalizers. */
+    /** Returns when the request is saved. The relay then sends it, first to the child runs. */
     cancel(id: RunId): Effect.Effect<void, RunNotFound | RunEnded>;
   }
 >()("segno/server/Runs") {
@@ -125,10 +134,12 @@ export class Runs extends Context.Service<
         const services = yield* Effect.context<BunServices.BunServices>();
 
         const summaryColumns = sql`${sql.literal(
-          `runs.id, runs.workflow, runs.work_key IS NULL AS "isTrial", runs.attempt, runs.status, runs.created_at AS "createdAt", runs.ended_at AS "endedAt",
+          `runs.id, runs.parent_id AS "parentId", runs.workflow, runs.work_key IS NULL AS "isTrial", runs.attempt, runs.status, runs.created_at AS "createdAt", runs.ended_at AS "endedAt",
           runs.cost_limit AS "costLimit",
           (SELECT coalesce(json_agg(name ORDER BY requested_at, name), '[]') FROM approvals
             WHERE run_id = runs.id AND given_at IS NULL AND runs.ended_at IS NULL) AS "pendingApprovals",
+          runs.status = 'suspended' AND EXISTS (SELECT 1 FROM child_run_waits
+            WHERE parent_id = runs.id AND NOT is_signalled) AS "waitsForChildRun",
           (SELECT coalesce(sum(cost), 0) FROM model_requests WHERE run_id = runs.id) AS cost,
           NOT EXISTS (SELECT 1 FROM model_requests WHERE run_id = runs.id AND cost IS NULL) AS "isCostComplete"`,
         )},
@@ -151,9 +162,10 @@ export class Runs extends Context.Service<
             /** Null for a trial. */
             readonly workKey: string | null;
             readonly costLimit: CostLimit | null;
+            readonly parentId: RunId | null;
           },
         ) {
-          const { name, version, workKey, costLimit } = work;
+          const { name, version, workKey, costLimit, parentId } = work;
           const lock =
             workKey === null ? ["trial", task.requestId] : [name, workKey];
 
@@ -176,8 +188,8 @@ export class Runs extends Context.Service<
           const [run] = reuse
             ? [latest]
             : yield* sql`
-                INSERT INTO runs (workflow, version, work_key, attempt, status, input, cost_limit)
-                VALUES (${name}, ${version}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json, ${costLimit ?? defaultCostLimit})
+                INSERT INTO runs (workflow, version, work_key, attempt, status, input, cost_limit, parent_id)
+                VALUES (${name}, ${version}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json, ${costLimit ?? defaultCostLimit}, ${parentId})
                 RETURNING ${columns}
               `.pipe(decodeRuns);
 
@@ -223,24 +235,30 @@ export class Runs extends Context.Service<
           Effect.provideService(SqlClient.SqlClient, sql),
         );
 
+        const submit = Effect.fn("Runs.submit")(function* (
+          submission: Submission,
+          parentId: RunId | null,
+        ) {
+          // The live version can refuse the input of a request that an earlier version accepted.
+          const [received] = yield* findReceived(submission.requestId).pipe(
+            Effect.orDie,
+          );
+          if (received) return { run: received, created: false };
+
+          const { version, code } = yield* bundles.live(submission.workflow);
+          const work = yield* workOf(code, submission.input).pipe(
+            Effect.provide(services),
+          );
+
+          return yield* save(submission, { ...work, version, parentId }).pipe(
+            sql.withTransaction,
+            Effect.orDie,
+          );
+        });
+
         return Runs.of({
-          submit: Effect.fn("Runs.submit")(function* (submission) {
-            // The live version can refuse the input of a request that an earlier version accepted.
-            const [received] = yield* findReceived(submission.requestId).pipe(
-              Effect.orDie,
-            );
-            if (received) return { run: received, created: false };
-
-            const { version, code } = yield* bundles.live(submission.workflow);
-            const work = yield* workOf(code, submission.input).pipe(
-              Effect.provide(services),
-            );
-
-            return yield* save(submission, { ...work, version }).pipe(
-              sql.withTransaction,
-              Effect.orDie,
-            );
-          }),
+          submit: (submission) => submit(submission, null),
+          submitChild: (submission, parentId) => submit(submission, parentId),
 
           try: Effect.fn("Runs.try")(function* (trial) {
             const [received] = yield* findReceived(trial.requestId).pipe(
@@ -255,7 +273,7 @@ export class Runs extends Context.Service<
 
             return yield* save(
               { ...trial, again: true },
-              { ...work, version, workKey: null },
+              { ...work, version, workKey: null, parentId: null },
             ).pipe(sql.withTransaction, Effect.orDie);
           }),
 
@@ -348,18 +366,12 @@ export class Runs extends Context.Service<
           ),
 
           cancel: Effect.fn("Runs.cancel")(function* (id) {
-            const run = yield* getActive(id);
-
             // The engine ignores a cancel for a run that it has not started. The worker reads this
-            // after the start, so one of the two always arrives.
+            // after the start, so it or the message of the relay always arrives.
             yield* recordActive(
               id,
               { _tag: "CancelRequested" },
               sql`cancel_requested = true`,
-            );
-
-            yield* sendCancel(run).pipe(
-              Effect.provideService(SqlClient.SqlClient, sql),
             );
           }),
         });

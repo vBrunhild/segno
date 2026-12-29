@@ -71,12 +71,13 @@ const untilNoWork = Effect.fn("untilNoWork")(function* (runId: RunId) {
   }
 });
 
-const isCancelRequested = Effect.fn("isCancelRequested")(function* (
-  runId: RunId,
-) {
+/** With active child runs, the server sends the cancel after they ended. */
+const mustCancel = Effect.fn("mustCancel")(function* (runId: RunId) {
   const sql = yield* SqlClient.SqlClient;
-  const rows =
-    yield* sql`SELECT 1 FROM runs WHERE id = ${runId} AND cancel_requested`;
+  const rows = yield* sql`
+    SELECT 1 FROM runs WHERE id = ${runId} AND cancel_requested
+      AND NOT EXISTS (SELECT 1 FROM runs WHERE parent_id = ${runId} AND ended_at IS NULL)
+  `;
 
   return rows.length > 0;
 });
@@ -151,7 +152,7 @@ export function runProcessWorker(
 
     const outcome = yield* Effect.gen(function* () {
       yield* workflow.start(runId, run.input);
-      if (yield* isCancelRequested(runId)) yield* workflow.cancel(runId);
+      if (yield* mustCancel(runId)) yield* workflow.cancel(runId);
 
       yield* untilNoWork(runId);
 

@@ -202,11 +202,31 @@ If the provider reports no cost, and the model has no price in the list or in th
 
 ### Concurrency
 
-By default, 3 workers can work on runs at the same time. The settings file can change this number. Other runs wait in a queue.
+By default, 3 runs can be active at the same time. Each active run has one worker, whatever number of agents it uses. The setting `SEGNO_MAX_ACTIVE_RUNS` changes this number. Other runs wait, and the oldest run starts first.
 
 A worker stays alive while an agent works, so that run counts toward the limit. A suspended run has no worker and does not count.
 
 Runs can use the same repository, because each run has its own checkout. Their changes can still conflict at merge.
+
+### Child runs
+
+A workflow can start runs of other live workflows and wait for them:
+
+```ts
+const page = yield* startRun({
+  name: "page 1",
+  workflow: "my-workflows/MigratePage",
+  input: { page: "senha.php" },
+});
+const { run, outcome } = yield* waitForAnyRun({ name: "first", runs: [page] });
+```
+
+- The worker only saves the request. The server starts the run, because it knows the live version. The same rules apply as for each other submission, see "Repeated tasks".
+- `waitForAnyRun` returns the first run that ended, with its result and its cost. If the server refused the run, it returns the reason. The parent has no worker while it waits, so it does not count toward the limit.
+- When the parent ends, Segno cancels the runs that it started and that still work. A run that already existed belongs to nobody and continues.
+- A cancel of the parent first cancels its child runs. The parent gets the cancel after they ended, so its finalizers run last.
+- Each run has its own cost limit. The costs of the child runs do not count toward the limit of the parent.
+- A run must not wait for its own work or for the work of a run that started it. Both would wait without an end, until somebody cancels one.
 
 ## Agents
 
@@ -564,7 +584,7 @@ Segno uses the cluster workflow engine of Effect with its Postgres storage. The 
 
 The server has no workflow code. To approve or cancel a run, it registers a stub workflow with the same name and shard group. Without the stub, Effect saves the message where no worker reads it and reports no error. One function in `src/server/messages.ts` does this for all messages. The worker starts the workflow itself, from the input in the `runs` table.
 
-Effect ignores a cancel for a run that has not started, and reports no error. The server therefore also saves the cancel in the `runs` table, and the worker reads it after the start.
+Effect ignores a cancel for a run that has not started, and reports no error. The server therefore first saves the cancel in the `runs` table, and the worker reads it after the start. The relay in `src/server/run-relay.ts` then sends the message, also after a restart of the server.
 
 Each external service has an interface, a real implementation and a fake. Unit tests and drafts of workflows use the fakes. See "Services" in [the coding guidelines](coding.md). Workflows define their data with the `Schema` module of Effect.
 
@@ -576,10 +596,10 @@ Each message has an ID, and the receiver ignores an ID that it already handled. 
 
 A bundle contains the code of its worker, so an old bundle must work with a new server. These parts are the contract between them:
 
-- **Columns of `runs`:** `id`, `workflow`, `input`, `status`, `result`, `failure`, `ended_at`, `cancel_requested`, `cost_limit` and `event_count`.
-- **Other tables:** `approvals`, `run_events`, `model_requests`, `cost_limit_checks`, `virtual_machines`, `runs_v1_messages` and `runs_v1_replies`.
+- **Columns of `runs`:** `id`, `workflow`, `input`, `status`, `result`, `failure`, `ended_at`, `cancel_requested`, `cost_limit`, `event_count` and `parent_id`.
+- **Other tables:** `approvals`, `run_events`, `model_requests`, `cost_limit_checks`, `virtual_machines`, `child_runs`, `child_run_waits`, `runs_v1_messages` and `runs_v1_replies`.
 - **Lock:** the advisory lock `segno/run/<id>`.
-- **Signals:** `approval/<name>` and `cost-limit/<check>`.
+- **Signals:** `approval/<name>`, `cost-limit/<check>` and `child-run/<check>`.
 - **Environment variables:** `SEGNO_RUN_ID`, `SEGNO_DATABASE_URL`, `SEGNO_VMD_SOCKET`, `SEGNO_VM_IMAGES`, `SEGNO_RADIUS_API_KEY`, `PATH` and `HOME`.
 - **Modes, the first argument of the program:** `describe`, `work-key` and `run`. The first two write their answer as JSON on the last line of stdout. `work-key` reads the input as JSON from stdin.
 - **Exit codes of `run`:** 0 if the run ended or waits, 3 if another worker has the run. Each other code is a crash.

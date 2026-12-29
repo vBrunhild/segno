@@ -143,6 +143,9 @@ function makeView(context: PageContext, first: ShownRun) {
 
   context.main.replaceChildren(
     element("h1", formatWorkflow(first)),
+    ...(first.parentId === null
+      ? []
+      : [element("p", link(`#/runs/${first.parentId}`, "Parent run"))]),
     facts.element,
     actions.element,
     outcome,

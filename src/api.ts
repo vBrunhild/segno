@@ -66,6 +66,9 @@ export type CostLimit = typeof CostLimit.Type;
 
 export const RunSummary = Schema.Struct({
   id: RunId,
+
+  /** The run that started this one. */
+  parentId: Schema.NullOr(RunId),
   workflow: Schema.String,
 
   /** True if the run uses code that was not deployed for it. */
@@ -75,6 +78,8 @@ export const RunSummary = Schema.Struct({
 
   /** The approvals that a run in progress waits for, oldest first. */
   pendingApprovals: Schema.Array(Schema.String),
+
+  waitsForChildRun: Schema.Boolean,
 
   /** When the next timer of a suspended run ends. */
   wakesAt: Schema.NullOr(Schema.DateTimeUtcFromString),
@@ -127,6 +132,9 @@ export const RunEvent = Schema.TaggedUnion({
   CancelRequested: {},
   CostLimitReached: { cost: Schema.Finite, costLimit: CostLimit },
   CostLimitChanged: { costLimit: CostLimit },
+
+  ChildRunStarted: { name: Schema.String, run: RunId },
+  ChildRunRefused: { name: Schema.String, reason: Schema.String },
 
   StepStarted: { step: Schema.String },
   StepEnded: { step: Schema.String, failure: Schema.NullOr(Schema.String) },

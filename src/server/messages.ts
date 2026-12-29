@@ -4,15 +4,18 @@ import { ClusterSchema } from "effect/cluster";
 import { DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 import { limitChangedSignal } from "../agent/run-budget.ts";
 import type { Run } from "../api.ts";
+import { childEndedSignal } from "../child-runs.ts";
 import { clientEngineLayer, shardGroupOfRun } from "../engine.ts";
 import { approvalSignal } from "../workflow.ts";
+
+type Receiver = Pick<Run, "id" | "workflow">;
 
 /**
  * The server has no workflow code, so it registers a stub. Without it, the engine saves the
  * message where no worker reads it and reports no error.
  */
 const withStub = <A, E>(
-  run: Run,
+  run: Receiver,
   send: (
     stub: Workflow.Any,
   ) => Effect.Effect<A, E, WorkflowEngine.WorkflowEngine>,
@@ -33,7 +36,7 @@ const withStub = <A, E>(
     Effect.provide(clientEngineLayer(run.id), { local: true }),
   );
 
-const sendSignal = (run: Run, signal: ReturnType<typeof approvalSignal>) =>
+const sendSignal = (run: Receiver, signal: ReturnType<typeof approvalSignal>) =>
   withStub(run, (workflow) =>
     DurableDeferred.succeed(signal, {
       token: DurableDeferred.tokenFromExecutionId(signal, {
@@ -45,14 +48,18 @@ const sendSignal = (run: Run, signal: ReturnType<typeof approvalSignal>) =>
   );
 
 export const sendApproval = Effect.fn("sendApproval")(
-  (run: Run, name: string) => sendSignal(run, approvalSignal(name)),
+  (run: Receiver, name: string) => sendSignal(run, approvalSignal(name)),
 );
 
 export const sendLimitChanged = Effect.fn("sendLimitChanged")(
-  (run: Run, check: string) => sendSignal(run, limitChangedSignal(check)),
+  (run: Receiver, check: string) => sendSignal(run, limitChangedSignal(check)),
 );
 
-export const sendCancel = Effect.fn("sendCancel")((run: Run) =>
+export const sendChildEnded = Effect.fn("sendChildEnded")(
+  (run: Receiver, check: string) => sendSignal(run, childEndedSignal(check)),
+);
+
+export const sendCancel = Effect.fn("sendCancel")((run: Receiver) =>
   withStub(run, (workflow) =>
     WorkflowEngine.WorkflowEngine.use((engine) =>
       engine.interrupt(workflow, run.id),

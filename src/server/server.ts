@@ -7,6 +7,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { Api, Authorization, type CostLimit, Unauthorized } from "../api.ts";
 import { boardLayer } from "./board.ts";
 import { Bundles } from "./bundles.ts";
+import { runRelayLayer } from "./run-relay.ts";
 import { Runs } from "./runs.ts";
 import { Settings } from "./settings.ts";
 import { SignInCodes } from "./sign-in-codes.ts";
@@ -85,7 +86,7 @@ const boardHandlers = (token: Redacted.Redacted) =>
     }),
   ).pipe(Layer.provide(SignInCodes.layer));
 
-/** The API without an HTTP server and a database, so tests can choose both. */
+/** The API and its relay without an HTTP server and a database, so tests can choose both. */
 export const apiLayer = (options: {
   readonly token: Redacted.Redacted;
   readonly defaultCostLimit: CostLimit;
@@ -99,6 +100,7 @@ export const apiLayer = (options: {
       Layer.merge(boardLayer),
     ),
   ).pipe(
+    Layer.merge(runRelayLayer),
     Layer.provide(Runs.layer(options.defaultCostLimit)),
     Layer.provide(Bundles.layer),
     Layer.provide(TablesLayer),
@@ -108,9 +110,19 @@ export const apiLayer = (options: {
 export const serverLayer = Layer.unwrap(
   Effect.map(
     Settings,
-    ({ token, databaseUrl, hostname, port, costLimit, vms, models }) =>
+    ({
+      token,
+      databaseUrl,
+      hostname,
+      port,
+      costLimit,
+      maxActiveRuns,
+      vms,
+      models,
+    }) =>
       processWorkersLayer({
         databaseUrl,
+        maxActiveRuns,
         vms,
         models,
       }).pipe(

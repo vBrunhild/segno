@@ -218,10 +218,15 @@ export function addEvents(
         break;
       }
 
+      case "ChildRunRefused":
+        addProblem(`The run ${event.name} did not start: ${event.reason}`);
+        break;
+
       case "CancelRequested":
         isCancelRequested = true;
         break;
 
+      case "ChildRunStarted":
       case "ApprovalRequested":
       case "ApprovalGiven":
       case "CostLimitReached":

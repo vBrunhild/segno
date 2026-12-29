@@ -6,6 +6,7 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import * as Agent from "../agent/agent.ts";
 import { fakeReply, makeFakeModels } from "../agent/fake-models.ts";
 import { Models } from "../agent/models.ts";
+import { type ChildRun, startRun, waitForAnyRun } from "../child-runs.ts";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
 import { RunVms } from "../vm/run-vms.ts";
 import {
@@ -497,6 +498,75 @@ const Fail = defineWorkflow({
   run: () => Effect.fail("the checks failed"),
 });
 
+/** Starts three runs of `Approve` and returns their logs in the order in which they end. */
+const Parent = defineWorkflow({
+  name: "Parent",
+  description: "Starts other runs",
+  input: TestInput,
+  output: Schema.Struct({ ended: Schema.Array(Schema.Json) }),
+  sameWork,
+  run: ({ log }) =>
+    Effect.gen(function* () {
+      yield* Workflow.addFinalizer(() =>
+        Effect.sync(() => write(log, "cleaned")),
+      );
+
+      let active: ReadonlyArray<ChildRun> = yield* Effect.forEach(
+        ["1", "2", "3"],
+        (name) =>
+          startRun({
+            name,
+            workflow: "tests/Approve",
+            input: { log: `${log}-${name}` },
+          }),
+      );
+
+      const ended: Array<Schema.Json> = [];
+      while (active.length > 0) {
+        const { run, outcome } = yield* waitForAnyRun({
+          name: `child ${ended.length}`,
+          runs: active,
+        });
+        ended.push({ run, outcome });
+        active = active.filter((other) => other !== run);
+      }
+
+      return { ended };
+    }),
+});
+
+/** Starts a run that Segno refuses and one that works after the end of this run. */
+const Leave = defineWorkflow({
+  name: "Leave",
+  description: "Leaves a run behind",
+  input: TestInput,
+  output: Schema.Json,
+  sameWork,
+  run: ({ log }) =>
+    Effect.gen(function* () {
+      yield* startRun({
+        name: "left",
+        workflow: "tests/Approve",
+        input: { log: `${log}-left` },
+      });
+      const invalid = yield* startRun({
+        name: "invalid",
+        workflow: "tests/Approve",
+        input: {},
+      });
+      const unknown = yield* startRun({
+        name: "unknown",
+        workflow: "tests/Unknown",
+        input: {},
+      });
+
+      const first = yield* waitForAnyRun({ name: "first", runs: [invalid] });
+      const second = yield* waitForAnyRun({ name: "second", runs: [unknown] });
+
+      return [first.outcome, second.outcome];
+    }),
+});
+
 const Fix = defineWorkflow({
   name: "Fix",
   description: "Fixes an issue",
@@ -545,4 +615,6 @@ export const workflows: ReadonlyArray<DefinedWorkflow> = [
   Sleep,
   ApproveTwice,
   Fail,
+  Parent,
+  Leave,
 ];

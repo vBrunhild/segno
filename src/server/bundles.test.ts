@@ -49,6 +49,7 @@ async function withServer<A, E>(
   const { url } = await postgres.createDatabase();
   const databaseUrl = Redacted.make(url);
   const layer = processWorkersLayer({
+    maxActiveRuns: 8,
     databaseUrl,
     vms: { socket: "/nonexistent", images: {} },
     models: { radiusApiKey: Option.none() },

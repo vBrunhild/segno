@@ -42,12 +42,14 @@ async function withProcessWorkers<A, E>(
     readonly vms?: VmSettings;
     readonly models?: ModelSettings;
     readonly costLimit?: CostLimit;
+    readonly maxActiveRuns?: number;
   } = {},
 ): Promise<A> {
   const {
     vms = { socket: "/nonexistent", images: {} },
     models = { radiusApiKey: Option.none() },
     costLimit = CostLimit.make(5),
+    maxActiveRuns = 8,
   } = options;
 
   const { url } = await postgres.createDatabase();
@@ -55,6 +57,7 @@ async function withProcessWorkers<A, E>(
 
   const layer = processWorkersLayer({
     databaseUrl,
+    maxActiveRuns,
     vms,
     models,
   }).pipe(
@@ -1307,3 +1310,246 @@ test("one approval does not count for a second one with the same name", () =>
       expect(readLog(log)).not.toContain("approved twice");
     }),
   ));
+
+const childRunsOf = Effect.fn("childRunsOf")(function* (parentId: RunId) {
+  const client = yield* connect(TOKEN);
+  const runs = yield* client.runs.list();
+
+  return runs.filter((run) => run.parentId === parentId);
+});
+
+const waitForChildRuns = Effect.fn("waitForChildRuns")(function* (
+  parentId: RunId,
+  number: number,
+  status: Run["status"],
+) {
+  return yield* childRunsOf(parentId).pipe(
+    Effect.repeat({
+      until: (runs) =>
+        runs.length === number && runs.every((run) => run.status === status),
+      schedule: Schedule.spaced("50 millis"),
+    }),
+    Effect.timeout("30 seconds"),
+  );
+});
+
+const deployApprove = Effect.fn("deployApprove")(function* () {
+  const client = yield* connect(TOKEN);
+  yield* client.workflows.deploy({ payload: { code: testBundle("Approve") } });
+});
+
+const succeeded = (run: string) => ({
+  run,
+  outcome: { _tag: "Succeeded", result: { total: 10 }, cost: 0 },
+});
+
+test(
+  "a run waits without a worker until any child run ends",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        yield* deployApprove();
+        const { id, log } = yield* submit("Parent");
+        const children = yield* waitForChildRuns(id, 3, "suspended");
+        const parent = yield* waitFor(id, "suspended");
+        expect(parent).toMatchObject({
+          parentId: null,
+          waitsForChildRun: true,
+        });
+        yield* Effect.sleep("1 second");
+        expect(count(readLog(log), "worker")).toBe(1);
+
+        const inputs = new Map<string, RunId>();
+        const client = yield* connect(TOKEN);
+        for (const child of children) {
+          const { input } = yield* client.runs.get({
+            params: { id: child.id },
+          });
+          inputs.set((input as TestInput).log, child.id);
+        }
+
+        for (const name of ["2", "3", "1"]) {
+          const child = RunId.make(inputs.get(`${log}-${name}`) ?? "");
+          yield* approve(child);
+          yield* waitFor(child, "succeeded");
+        }
+
+        const run = yield* waitFor(id, ...ended);
+        expect(run).toMatchObject({ status: "succeeded" });
+        expect(run.result).toEqual({
+          ended: ["2", "3", "1"].map((name) => succeeded(name)),
+        });
+      }),
+    ),
+  40_000,
+);
+
+test(
+  "a cancel ends the child runs before the finalizers of their parent",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* deployApprove();
+        const { id, log } = yield* submit("Parent");
+        yield* waitForChildRuns(id, 3, "suspended");
+        yield* waitFor(id, "suspended");
+
+        const client = yield* connect(TOKEN);
+        yield* client.runs.cancel({ params: { id } });
+
+        expect((yield* waitFor(id, ...ended)).status).toBe("cancelled");
+        yield* waitForChildRuns(id, 3, "cancelled");
+        expect(count(readLog(log), "cleaned")).toBe(1);
+        expect(readLog(`${log}-1`)).toContain("cleaned");
+
+        const late = yield* sql`
+          SELECT 1 FROM run_events event
+          JOIN runs child ON child.parent_id = event.run_id
+          WHERE event.run_id = ${id} AND event.number =
+              (SELECT max(number) FROM run_events WHERE run_id = ${id} AND event->>'_tag' = 'WorkerStarted')
+            AND child.ended_at > event.created_at
+        `;
+        expect(late).toEqual([]);
+      }),
+    ),
+  40_000,
+);
+
+test(
+  "a refused child run gives its reason, and the end of a run cancels its child runs",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        yield* deployApprove();
+        const { id } = yield* submit("Leave");
+
+        const run = yield* waitFor(id, ...ended);
+        expect(run).toMatchObject({
+          status: "succeeded",
+          result: [
+            { _tag: "Refused", reason: expect.stringContaining("log") },
+            {
+              _tag: "Refused",
+              reason: "No workflow with the name tests/Unknown is deployed",
+            },
+          ],
+        });
+        yield* waitForChildRuns(id, 1, "cancelled");
+      }),
+    ),
+  40_000,
+);
+
+test(
+  "a parent run survives a stop before and after each write",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        yield* deployApprove();
+
+        const complete = Effect.fn(function* (
+          options?: Pick<TestInput, "kill">,
+        ) {
+          const { id, log } = yield* submit("Parent", options);
+          const children = yield* waitForChildRuns(id, 3, "suspended");
+          yield* Effect.forEach(children, (child) => approve(child.id), {
+            discard: true,
+          });
+          const run = yield* waitFor(id, ...ended);
+          expect(yield* childRunsOf(id)).toHaveLength(3);
+
+          return { run, lines: readLog(log) };
+        });
+
+        const { lines } = yield* complete();
+        const kills = [1, 2].flatMap((worker) =>
+          Array.from({ length: count(lines, `write ${worker}`) }, (_, i) => [
+            { worker, write: i + 1, when: "before" as const },
+            { worker, write: i + 1, when: "after" as const },
+          ]).flat(),
+        );
+        expect(kills.length).toBeGreaterThan(10);
+
+        const results = yield* Effect.forEach(
+          kills,
+          (kill) => complete({ kill }),
+          { concurrency: 4 },
+        );
+
+        for (const { run } of results) {
+          expect(run.status).toBe("succeeded");
+          const { ended } = run.result as {
+            ended: ReadonlyArray<{ run: string }>;
+          };
+          expect(ended.map((child) => child.run).toSorted()).toEqual([
+            "1",
+            "2",
+            "3",
+          ]);
+        }
+        expect(
+          results.filter(({ lines }) => lines.includes("killed")).length,
+        ).toBeGreaterThan(kills.length * 0.5);
+      }),
+    ),
+  180_000,
+);
+
+test(
+  "one place is enough for a parent and its child runs, and the oldest run starts first",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* deployApprove();
+        const { id } = yield* submit("Parent");
+        const children = yield* waitForChildRuns(id, 3, "suspended");
+
+        yield* Effect.forEach(children, (child) => approve(child.id), {
+          discard: true,
+        });
+        expect((yield* waitFor(id, ...ended)).status).toBe("succeeded");
+
+        const starts = yield* sql`
+          SELECT run_id AS id FROM run_events JOIN runs ON runs.id = run_id
+          WHERE parent_id = ${id} AND event->>'_tag' = 'WorkerStarted'
+          ORDER BY run_events.created_at LIMIT 3
+        `;
+        const oldestFirst = yield* sql`
+          SELECT id FROM runs WHERE parent_id = ${id} ORDER BY created_at
+        `;
+        expect(starts).toEqual(oldestFirst);
+      }),
+      { maxActiveRuns: 1 },
+    ),
+  40_000,
+);
+
+test(
+  "no more runs are active than the limit allows",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const running = yield* Effect.forEach([1, 2, 3], () =>
+          submit("Background"),
+        );
+        const client = yield* connect(TOKEN);
+
+        let most = 0;
+        for (let i = 0; i < 40; i++) {
+          const runs = yield* client.runs.list();
+          most = Math.max(
+            most,
+            runs.filter(({ status }) => status === "running").length,
+          );
+          yield* Effect.sleep("20 millis");
+        }
+
+        expect(running).toHaveLength(3);
+        expect(most).toBe(1);
+      }),
+      { maxActiveRuns: 1 },
+    ),
+  20_000,
+);

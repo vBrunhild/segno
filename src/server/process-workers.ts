@@ -32,6 +32,7 @@ const decodeCrashes = Schema.decodeUnknownEffect(
 
 export const processWorkersLayer = (options: {
   readonly databaseUrl: Redacted.Redacted;
+  readonly maxActiveRuns: number;
   readonly vms: VmSettings;
   readonly models: ModelSettings;
 }) =>
@@ -173,9 +174,12 @@ export const processWorkersLayer = (options: {
           SELECT id FROM runs
           WHERE status IN ('queued', 'running')
             OR (status = 'suspended' AND id::text IN (${selectRunsWithWork(sql)}))
+          ORDER BY created_at, id
         `;
 
         for (const { id } of yield* decodeIds(rows)) {
+          if ((yield* FiberMap.size(workers)) >= options.maxActiveRuns) return;
+
           const supervised = supervise(id).pipe(
             Effect.catchCause((cause) =>
               Effect.logError("Cannot supervise the worker", cause).pipe(

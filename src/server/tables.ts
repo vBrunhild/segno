@@ -171,6 +171,44 @@ const allowRunsWithoutWorkKey = Effect.gen(function* () {
   yield* sql`ALTER TABLE runs ALTER COLUMN work_key DROP NOT NULL`;
 });
 
+const addChildRuns = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`
+    ALTER TABLE runs
+      ADD COLUMN parent_id uuid REFERENCES runs (id),
+      ADD COLUMN cancel_sent boolean NOT NULL DEFAULT false
+  `;
+  yield* sql`CREATE INDEX runs_parent ON runs (parent_id)`;
+
+  // The server fills run_id or refusal.
+  yield* sql`
+    CREATE TABLE child_runs (
+      parent_id uuid NOT NULL REFERENCES runs (id),
+      name text NOT NULL,
+      request_id uuid NOT NULL DEFAULT gen_random_uuid(),
+      workflow text NOT NULL,
+      input json NOT NULL,
+      again boolean NOT NULL,
+      requested_at timestamptz NOT NULL DEFAULT now(),
+      run_id uuid REFERENCES runs (id),
+      refusal text,
+      PRIMARY KEY (parent_id, name),
+      CHECK (run_id IS NULL OR refusal IS NULL)
+    )
+  `;
+
+  yield* sql`
+    CREATE TABLE child_run_waits (
+      parent_id uuid NOT NULL REFERENCES runs (id),
+      name text NOT NULL,
+      runs jsonb NOT NULL,
+      is_signalled boolean NOT NULL DEFAULT false,
+      PRIMARY KEY (parent_id, name)
+    )
+  `;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
@@ -185,6 +223,7 @@ export const TablesLayer = Layer.effectDiscard(
       "0009_add_bundles": addBundles,
       "0010_add_version_to_runs": addVersionToRuns,
       "0011_allow_runs_without_work_key": allowRunsWithoutWorkKey,
+      "0012_add_child_runs": addChildRuns,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

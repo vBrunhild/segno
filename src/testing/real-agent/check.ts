@@ -77,6 +77,7 @@ const program = Effect.gen(function* () {
   const databaseUrl = Redacted.make(url);
 
   const layer = processWorkersLayer({
+    maxActiveRuns: 1,
     databaseUrl,
     vms: { socket: SOCKET, images: { test: ImageId.make(image) } },
     models,

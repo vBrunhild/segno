@@ -38,6 +38,7 @@ export function formatWaits(run: typeof RunSummary.Encoded) {
 
   return [
     ...approvals,
+    ...(run.waitsForChildRun ? ["A child run"] : []),
     ...(isAtLimit ? ["A higher cost limit"] : []),
     ...(run.wakesAt === null ? [] : [`Timer: ${formatTime(run.wakesAt)}`]),
   ].join("\n");
