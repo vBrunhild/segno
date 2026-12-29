@@ -20,7 +20,9 @@ afterAll(async () => {
   await postgres.stop();
 });
 beforeEach(async () => {
-  await sql`TRUNCATE runs CASCADE`;
+  await sql`DELETE FROM run_events`;
+  await sql`DELETE FROM approvals`;
+  await sql`DELETE FROM runs`;
 });
 
 const segno = (...args: ReadonlyArray<string>) =>
