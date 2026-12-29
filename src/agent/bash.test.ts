@@ -2,8 +2,6 @@ import { BunServices } from "@effect/platform-bun";
 import { describe, expect, test } from "bun:test";
 import { Effect, Fiber, Layer, Schema } from "effect";
 import { type Prompt, Tool } from "effect/ai";
-import { RpcClientError } from "effect/rpc";
-import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
 import { Workflow, WorkflowEngine } from "effect/workflow";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -15,7 +13,7 @@ import { unlimitedBudgetLayer } from "../testing/run-budget.ts";
 import { makeFakeRunEvents } from "../testing/run-events.ts";
 import { startFakeVmd } from "../testing/vmd.ts";
 import type { CommandResult } from "../vm/guest.ts";
-import { startVm, type Vm } from "../vm/vm.ts";
+import { handleLostGuest, startVm, type Vm } from "../vm/vm.ts";
 import { ImageId, VmId } from "../vm/vmd.ts";
 import { defineWorkflow } from "../workflow.ts";
 import * as Agent from "./agent.ts";
@@ -120,7 +118,10 @@ async function runInGuest(
 
         yield* work(
           models,
-          { vm, directory: join(directory, checkoutDirectory) },
+          {
+            vm: handleLostGuest(vm, unexpectedStop),
+            directory: join(directory, checkoutDirectory),
+          },
           unexpectedStop,
         );
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
@@ -143,11 +144,8 @@ const fakeVm = ({
   sync = Effect.void,
 }: {
   readonly restarted?: boolean;
-  readonly runCommand?: Effect.Effect<
-    CommandResult,
-    RpcClientError.RpcClientError
-  >;
-  readonly sync?: Effect.Effect<void, RpcClientError.RpcClientError>;
+  readonly runCommand?: Effect.Effect<CommandResult>;
+  readonly sync?: Effect.Effect<void>;
 } = {}) => {
   const requests: Array<unknown> = [];
   let isDue = restarted;
@@ -390,12 +388,6 @@ describe("a VM that is lost stops the worker and saves no result", () => {
     );
   };
 
-  const broken = Effect.fail(
-    new RpcClientError.RpcClientError({
-      reason: new Socket.SocketReadError({ cause: new Error("closed") }),
-    }),
-  );
-
   test.each([
     { name: "the command", vm: () => fakeVm({ runCommand: Effect.never }) },
     { name: "sync", vm: () => fakeVm({ sync: Effect.never }) },
@@ -403,12 +395,5 @@ describe("a VM that is lost stops the worker and saves no result", () => {
     const params = { command: "make", timeoutSeconds: 10 };
 
     expect(await stopSecond(vm(), params)).toBe(40);
-  });
-
-  test.each([
-    { name: "the command", vm: () => fakeVm({ runCommand: broken }) },
-    { name: "sync", vm: () => fakeVm({ sync: broken }) },
-  ])("the connection breaks during $name", async ({ vm }) => {
-    expect(await stopSecond(vm(), { command: "make" })).toBeLessThan(2);
   });
 });

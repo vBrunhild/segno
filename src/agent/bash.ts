@@ -59,7 +59,7 @@ const shorten = ({
   return { exitCode, output: end, omittedBytes: omittedBytes + cutBytes };
 };
 
-/** If the VM is lost, the worker stops, so that no result is saved. */
+/** If the VM hangs, the worker stops, so that no result is saved. */
 export const bashLayer = bashToolkit.toLayer(
   Effect.gen(function* () {
     const worker = yield* ProcessWorker;
@@ -80,13 +80,9 @@ export const bashLayer = bashToolkit.toLayer(
 
           return shorten(finished);
         }).pipe(
-          Effect.catchTags({
-            GuestCommandError: ({ reason }) => Effect.fail(reason),
-            RpcClientError: (error) =>
-              Effect.logError("The connection to a VM broke", error).pipe(
-                Effect.andThen(worker.stop),
-              ),
-          }),
+          Effect.catchTag("GuestCommandError", ({ reason }) =>
+            Effect.fail(reason),
+          ),
         );
 
         // Stops the worker before it interrupts the command, because a VM that hangs cannot confirm that.

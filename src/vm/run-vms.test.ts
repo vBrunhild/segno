@@ -31,6 +31,7 @@ afterAll(() => postgres.stop());
 async function withVmd<A, E>(
   body: (
     vmd: ReturnType<typeof startFakeVmd>,
+    program: ReturnType<typeof startGuestProgram>,
   ) => Effect.Effect<A, E, SqlClient.SqlClient>,
 ) {
   const directory = mkdtempSync(join(tmpdir(), "vm-"));
@@ -48,7 +49,7 @@ async function withVmd<A, E>(
             VALUES (${id}, 'w', ${id}, 1, 'running', '{}', 5)
           `;
 
-        yield* body(vmd);
+        yield* body(vmd, program);
       }).pipe(
         Effect.provide(
           TablesLayer.pipe(
@@ -161,5 +162,71 @@ test("the worker stops only when a VM stops before its scope closes", () =>
           }),
         );
       }).pipe(Effect.provide(vmsLayer(RUN, { socket: vmd.socket }, stop)));
+    }),
+  ));
+
+test.each(["terminate", "stop"] as const)(
+  "the worker stops when its request gets no answer: %s",
+  (end) =>
+    withVmd((vmd, program) =>
+      Effect.gen(function* () {
+        vmd.images.set("app", OLD);
+        const stopped = yield* Deferred.make<void>();
+        const stop = Deferred.succeed(stopped, undefined).pipe(
+          Effect.andThen(Effect.never),
+        );
+
+        yield* Effect.gen(function* () {
+          const vms = yield* RunVms;
+          const { guest } = yield* vms.start({ name: "main", image: "app" });
+          const command = yield* guest
+            .runCommand({
+              command: "sleep 20",
+              directory: "/tmp",
+              timeoutSeconds: 30,
+            })
+            .pipe(Effect.forkChild);
+          yield* Effect.sleep("300 millis");
+          expect(yield* Deferred.isDone(stopped)).toBe(false);
+
+          void program[end]();
+          yield* Deferred.await(stopped).pipe(Effect.timeout("4 seconds"));
+
+          expect(command.pollUnsafe()).toBeUndefined();
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(vmsLayer(RUN, { socket: vmd.socket }, stop)),
+        );
+      }),
+    ),
+);
+
+test("a caller that ends its request does not stop the worker", () =>
+  withVmd((vmd) =>
+    Effect.gen(function* () {
+      vmd.images.set("app", OLD);
+      let stops = 0;
+      const stop = Effect.sync(() => {
+        stops += 1;
+      }).pipe(Effect.andThen(Effect.never));
+
+      yield* Effect.gen(function* () {
+        const vms = yield* RunVms;
+        const { guest } = yield* vms.start({ name: "main", image: "app" });
+
+        yield* guest
+          .runCommand({
+            command: "sleep 20",
+            directory: "/tmp",
+            timeoutSeconds: 30,
+          })
+          .pipe(Effect.timeoutOption("300 millis"));
+        yield* Effect.sleep("300 millis");
+
+        expect(stops).toBe(0);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(vmsLayer(RUN, { socket: vmd.socket }, stop)),
+      );
     }),
   ));

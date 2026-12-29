@@ -4,7 +4,7 @@ import { SqlClient } from "effect/sql";
 import type { RunId } from "../api.ts";
 import { ProcessWorker, retryOrStop } from "../process-worker-service.ts";
 import type { VmSettings } from "./settings.ts";
-import { startVm } from "./vm.ts";
+import { handleLostGuest, startVm, type Vm } from "./vm.ts";
 import {
   ImageId,
   ImageName,
@@ -29,14 +29,14 @@ export class RunVms extends Context.Service<
   {
     /**
      * The VM stops with the scope, but its disks stay for the next start with the same name.
-     * If the VM stops earlier, the worker stops too.
+     * If the VM or its program stops earlier, the worker stops too.
      * The name has at most 27 letters, digits and hyphens.
      */
     start(options: {
       readonly name: string;
       readonly image: string;
     }): Effect.Effect<
-      Effect.Success<Started>,
+      Vm,
       Effect.Error<Started> | UnknownImageName,
       Scope.Scope
     >;
@@ -104,7 +104,7 @@ export class RunVms extends Context.Service<
               Effect.forkScoped,
             );
 
-            return started;
+            return handleLostGuest(started, worker.stop);
           }),
         });
       }),

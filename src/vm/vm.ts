@@ -1,5 +1,14 @@
 /** Starts a VM and connects to the program in it. */
-import { Effect, Exit, FileSystem, Schedule, Schema, Scope } from "effect";
+import {
+  Cause,
+  Effect,
+  Exit,
+  FileSystem,
+  Schedule,
+  Schema,
+  Scope,
+} from "effect";
+import type { RpcClientError } from "effect/rpc";
 import { connectGuest } from "./guest-client.ts";
 import { type ImageId, requestStart, type VmId } from "./vmd.ts";
 
@@ -64,4 +73,44 @@ export const startVm = Effect.fn("startVm")(function* (options: {
   return { guest, restarted, stopped, takeRestartNotice };
 }, closeOnFailure);
 
-export type Vm = Effect.Success<ReturnType<typeof startVm>>;
+type StartedVm = Effect.Success<ReturnType<typeof startVm>>;
+
+/** Runs `onLost` instead of a request that got no answer, because the program in the VM stopped. */
+export const handleLostGuest = (
+  vm: StartedVm,
+  onLost: Effect.Effect<never>,
+) => {
+  const answerOrLost = <A, E>(
+    request: Effect.Effect<A, E | RpcClientError.RpcClientError>,
+  ) =>
+    request.pipe(
+      Effect.catchTag("RpcClientError", (error) =>
+        Effect.logError("The connection to a VM broke", error).pipe(
+          Effect.andThen(onLost),
+        ),
+      ),
+      // The program interrupts its requests when it stops. An interrupt of the caller does not come here.
+      Effect.catchCauseIf(Cause.hasInterruptsOnly, () =>
+        Effect.logError("The program in a VM stopped").pipe(
+          Effect.andThen(onLost),
+        ),
+      ),
+    );
+
+  const { guest } = vm;
+
+  return {
+    ...vm,
+    guest: {
+      runCommand: (request: Parameters<typeof guest.runCommand>[0]) =>
+        answerOrLost(guest.runCommand(request)),
+      readFile: (request: Parameters<typeof guest.readFile>[0]) =>
+        answerOrLost(guest.readFile(request)),
+      writeFile: (request: Parameters<typeof guest.writeFile>[0]) =>
+        answerOrLost(guest.writeFile(request)),
+      sync: () => answerOrLost(guest.sync()),
+    },
+  };
+};
+
+export type Vm = ReturnType<typeof handleLostGuest>;

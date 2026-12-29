@@ -33,6 +33,8 @@ export function startGuestProgram(directory: string) {
     syncs,
     pause: () => program.kill("SIGSTOP"),
     resume: () => program.kill("SIGCONT"),
+    /** As systemd does it, so the program still answers its requests. */
+    terminate: () => program.kill("SIGTERM"),
     stop: () => {
       program.kill("SIGKILL");
       return program.exited;
