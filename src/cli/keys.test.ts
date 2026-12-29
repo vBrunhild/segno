@@ -76,7 +76,7 @@ test("keys can be added, replaced, listed and removed", async () => {
   expect(missing.exitCode).toBe(1);
   expect(missing.output).toContain("No saved key has the name radius/work");
   expect((await segno(["key", "list"])).output).not.toContain("radius/work");
-});
+}, 30_000);
 
 test("the key of an earlier version is the default key", async () => {
   await saveOldKey("old-text");

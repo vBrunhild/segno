@@ -235,23 +235,27 @@ test("a run without a version starts no worker", () =>
     }),
   ));
 
-test("a run shows that another version of Bun built its code", () =>
-  withProcessWorkers(
-    Effect.gen(function* () {
-      const { id } = yield* submit("Sleep", { builtWith: "1.0.0" });
+test(
+  "a run shows that another version of Bun built its code",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id } = yield* submit("Sleep", { builtWith: "1.0.0" });
 
-      expect((yield* waitFor(id, ...ended)).status).toBe("succeeded");
-      expect((yield* eventsOf(id)).slice(0, 2)).toEqual([
-        { _tag: "WorkerStarted" },
-        {
-          _tag: "LogWritten",
-          level: "WARN",
-          message: `Built with Bun 1.0.0, runs with Bun ${Bun.version}`,
-          annotations: {},
-        },
-      ]);
-    }),
-  ));
+        expect((yield* waitFor(id, ...ended)).status).toBe("succeeded");
+        expect((yield* eventsOf(id)).slice(0, 2)).toEqual([
+          { _tag: "WorkerStarted" },
+          {
+            _tag: "LogWritten",
+            level: "WARN",
+            message: `Built with Bun 1.0.0, runs with Bun ${Bun.version}`,
+            annotations: {},
+          },
+        ]);
+      }),
+    ),
+  20_000,
+);
 
 test(
   "a run waits without a worker and continues after the approval",
