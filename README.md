@@ -37,19 +37,13 @@ The database is [ParadeDB](https://www.paradedb.com), which is Postgres with sea
 
 ### Images for virtual machines
 
-Import a directory with an `image.json`. The command prints the ID of the image:
+Import a directory with an `image.json` and give the image a name that workflows can use:
 
 ```bash
-sudo segno-vmd import <directory>
+sudo segno-vmd import <name> <directory>
 ```
 
-Then give the image a name that workflows can use:
-
-```nix
-systemd.user.services.segno.environment.SEGNO_VM_IMAGES = builtins.toJSON {
-  <name> = "<ID>";
-};
-```
+To change an image, import the new one with the same name. No restart is necessary. A virtual machine that already has disks keeps its old image.
 
 The defaults allow 3 virtual machines at a time, each with at most 2048 MiB of memory and 2 CPUs. Change them with `maxVms`, `maxMemoryMib` and `maxCpus` in `services.segno-vmd`.
 
@@ -164,7 +158,7 @@ Restart `bun run dev` after a change of the source. `bun run dev:stop` stops the
 
 - The settings are in [dev.env](dev.env). A variable of the shell has priority.
 - The server has no API key, so agents cannot spend money. To use real models, start it with `SEGNO_RADIUS_API_KEY`.
-- Virtual machines come from the installed `segno-vmd` and count towards its limit. Give the names of the images in `SEGNO_VM_IMAGES`.
+- Virtual machines come from the installed `segno-vmd` and count towards its limit.
 
 ## License
 

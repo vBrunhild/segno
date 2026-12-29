@@ -51,7 +51,7 @@ async function withServer<A, E>(
   const layer = processWorkersLayer({
     maxActiveRuns: 8,
     databaseUrl,
-    vms: { socket: "/nonexistent", images: {} },
+    vms: { socket: "/nonexistent" },
     models: { radiusApiKey: Option.none() },
   }).pipe(
     Layer.provideMerge(

@@ -488,7 +488,7 @@ A workflow can set the retention when it creates a resource. By default, Segno d
 
 An agent with `bash` works in a Firecracker micro VM. The loop of the agent runs in the worker, and only `bash` runs in the VM. The worker is a normal process, because it holds the model keys and the address of the database.
 
-The root service `segno-vmd` starts the VM from an image that root imported. A workflow uses a readable image name. The setting `SEGNO_VM_IMAGES` maps this name to an image ID, which is a hash of the content, for example `{"web-app":"sha256:…"}`. A run saves the ID before it tries to start a VM for the first time, and each later try uses the saved ID, also if the first one failed. A change of the setting affects only VMs without a saved ID.
+The root service `segno-vmd` starts the VM from an image that root imported. A workflow uses the name that root gave to the image at the import. `segno-vmd` answers with the image ID of this name, which is a hash of the content. A run saves the ID before it tries to start a VM for the first time, and each later try uses the saved ID, also if the first one failed. A later import can move the name to a new image. This affects only VMs without a saved ID.
 
 The write disks of the VM are the resource. The VM itself lives only as long as the connection of the worker to `segno-vmd`:
 
@@ -600,7 +600,7 @@ A bundle contains the code of its worker, so an old bundle must work with a new 
 - **Other tables:** `approvals`, `run_events`, `model_requests`, `cost_limit_checks`, `virtual_machines`, `child_runs`, `child_run_waits`, `runs_v1_messages` and `runs_v1_replies`.
 - **Lock:** the advisory lock `segno/run/<id>`.
 - **Signals:** `approval/<name>`, `cost-limit/<check>` and `child-run/<check>`.
-- **Environment variables:** `SEGNO_RUN_ID`, `SEGNO_DATABASE_URL`, `SEGNO_VMD_SOCKET`, `SEGNO_VM_IMAGES`, `SEGNO_RADIUS_API_KEY`, `PATH` and `HOME`.
+- **Environment variables:** `SEGNO_RUN_ID`, `SEGNO_DATABASE_URL`, `SEGNO_VMD_SOCKET`, `SEGNO_RADIUS_API_KEY`, `PATH` and `HOME`.
 - **Modes, the first argument of the program:** `describe`, `work-key` and `run`. The first two write their answer as JSON on the last line of stdout. `work-key` reads the input as JSON from stdin.
 - **Exit codes of `run`:** 0 if the run ended or waits, 3 if another worker has the run. Each other code is a crash.
 

@@ -7,6 +7,7 @@ const Answer = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({
       ok: Schema.Literal(true),
+      image: Schema.optionalKey(Schema.String),
       vsock: Schema.optionalKey(Schema.String),
       restarted: Schema.optionalKey(Schema.Boolean),
     }),
@@ -47,9 +48,10 @@ const openConnection = (socket: string) => {
   return { ask, close: () => connection.destroy() };
 };
 
-/** Throws if an answer is wrong. The service must have both images. */
+/** Throws if an answer is wrong. The service must have both images, and the name must belong to the first. */
 export async function checkVmdContract(options: {
   readonly socket: string;
+  readonly name: string;
   readonly image: string;
   readonly otherImage: string;
 }) {
@@ -101,6 +103,17 @@ export async function checkVmdContract(options: {
   const other = openConnection(options.socket);
 
   try {
+    expectAnswer(
+      "name of an image",
+      await owner.ask({ request: "resolve", name: options.name }),
+      { ok: true, image },
+    );
+    expectAnswer(
+      "name without an image",
+      await owner.ask({ request: "resolve", name: "no-image" }),
+      { ok: false, error: { type: "unknown_image" } },
+    );
+
     expectStarted("first start", await owner.ask(start), false);
     expectAnswer("start of a running VM", await other.ask(start), inUse);
     expectAnswer("delete of a running VM", await other.ask(remove), inUse);

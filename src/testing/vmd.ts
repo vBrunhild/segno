@@ -4,9 +4,10 @@ import { mkdirSync, rmSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { GUEST_PORT } from "../vm/guest.ts";
-import { ImageId, VmId } from "../vm/vmd.ts";
+import { ImageId, ImageName, VmId } from "../vm/vmd.ts";
 
 const Request = Schema.Union([
+  Schema.Struct({ request: Schema.Literal("resolve"), name: ImageName }),
   Schema.Struct({
     request: Schema.Literal("start"),
     image: ImageId,
@@ -34,15 +35,19 @@ export function startFakeVmd(options: {
 
   /** The socket of a guest program. Without it, no guest answers. */
   readonly guestSocket?: string;
+
+  readonly images?: Readonly<Record<string, ImageId>>;
 }) {
   const socket = join(options.directory, "vmd.sock");
   mkdirSync(join(options.directory, "vsock"));
 
   const requests: Array<Request> = [];
   const nextAnswers: Array<Answer | "silence"> = [];
+  const images = new Map(Object.entries(options.images ?? {}));
   const imageOfDisks = new Map<string, string>();
   const running = new Map<string, () => void>();
   const connections = new Set<Socket>();
+  let refusesStarts = false;
 
   /** Does the same handshake as the vsock device of Firecracker. */
   const connectToGuest = (client: Socket) => {
@@ -96,6 +101,13 @@ export function startFakeVmd(options: {
     connections.add(connection);
 
     const answer = async (request: Request): Promise<Answer> => {
+      if (request.request === "resolve") {
+        const image = images.get(request.name);
+        return image === undefined
+          ? refusal("unknown_image")
+          : { ok: true, image };
+      }
+
       const { vm } = request;
       if (request.request === "start" && stopOwnVm !== undefined)
         return refusal("invalid_request", { reason: "a second start" });
@@ -105,6 +117,8 @@ export function startFakeVmd(options: {
         imageOfDisks.delete(vm);
         return { ok: true };
       }
+
+      if (refusesStarts) return refusal("vm_limit_reached");
 
       const image = imageOfDisks.get(vm);
       if (image !== undefined && image !== request.image)
@@ -142,9 +156,13 @@ export function startFakeVmd(options: {
     socket,
     requests,
     nextAnswers,
+    images,
     connections,
     running,
     imageOfDisks,
+    refuseStarts: () => {
+      refusesStarts = true;
+    },
     close: () => {
       for (const connection of connections) connection.destroy();
       server.close();

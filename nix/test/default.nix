@@ -54,11 +54,7 @@ in
         maxCpus = 1;
       };
 
-      # The test starts it after the import, because the settings need the image ID.
-      systemd.user.services.segno = {
-        environment.SEGNO_TOKEN = "a-token-for-the-tests";
-        serviceConfig.EnvironmentFile = "/run/segno-images";
-      };
+      systemd.user.services.segno.environment.SEGNO_TOKEN = "a-token-for-the-tests";
     };
 
     testScript = builtins.readFile ./script.py;

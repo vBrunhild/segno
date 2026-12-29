@@ -1,6 +1,7 @@
 /**
- * Sends paid requests to Radius and starts a VM with the running segno-vmd:
- * `bun run src/testing/real-agent/check.ts <model name> <image ID>`
+ * Sends paid requests to Radius and starts a VM with the running segno-vmd.
+ * The workflow uses the image with the name "test":
+ * `bun run src/testing/real-agent/check.ts <model name>`
  */
 import { BunHttpServer, BunRuntime, BunServices } from "@effect/platform-bun";
 import { PgClient } from "@effect/sql-pg";
@@ -14,13 +15,11 @@ import { CostLimit, RequestId } from "../../api.ts";
 import { processWorkersLayer } from "../../server/process-workers.ts";
 import { apiLayer } from "../../server/server.ts";
 import { deleteUnusedDisks } from "../../server/vm-cleanup.ts";
-import { ImageId } from "../../vm/vmd.ts";
 import { connect } from "../../client.ts";
 import { startPostgres } from "../postgres.ts";
 
-const [model, image] = process.argv.slice(2);
-if (model === undefined || image === undefined)
-  throw new Error("Usage: check.ts <model name> <image ID>");
+const [model] = process.argv.slice(2);
+if (model === undefined) throw new Error("Usage: check.ts <model name>");
 
 const TOKEN = "a-token-for-the-tests";
 const SOCKET = "/run/segno-vmd/vmd.sock";
@@ -79,7 +78,7 @@ const program = Effect.gen(function* () {
   const layer = processWorkersLayer({
     maxActiveRuns: 1,
     databaseUrl,
-    vms: { socket: SOCKET, images: { test: ImageId.make(image) } },
+    vms: { socket: SOCKET },
     models,
   }).pipe(
     Layer.provideMerge(

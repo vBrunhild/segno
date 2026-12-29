@@ -11,7 +11,7 @@ import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
 import { TablesLayer } from "../server/tables.ts";
 import { startGuestProgram } from "../testing/guest.ts";
 import { startPostgres } from "../testing/postgres.ts";
-import { refusal, startFakeVmd } from "../testing/vmd.ts";
+import { startFakeVmd } from "../testing/vmd.ts";
 import { RunVms } from "./run-vms.ts";
 import type { VmSettings } from "./settings.ts";
 import { ImageId } from "./vmd.ts";
@@ -82,55 +82,63 @@ const vmsLayer = (
 /** The service refuses the start, for tests in which only its requests matter. */
 const refusedStart = (
   vmd: ReturnType<typeof startFakeVmd>,
-  images: Record<string, ImageId>,
-  { run = RUN, name = "main" } = {},
+  { run = RUN, name = "main", image = "app" } = {},
 ) => {
-  vmd.nextAnswers.push(refusal("vm_limit_reached"));
-
   return Effect.gen(function* () {
     const vms = yield* RunVms;
-    const error = yield* vms.start({ name, image: "app" }).pipe(Effect.flip);
+    const error = yield* vms.start({ name, image }).pipe(Effect.flip);
 
     return error._tag;
   }).pipe(
     Effect.scoped,
     Effect.orDie,
-    Effect.provide(vmsLayer(run, { socket: vmd.socket, images })),
+    Effect.provide(vmsLayer(run, { socket: vmd.socket })),
   );
 };
 
-test("a VM keeps its image when the settings change", () =>
+test("a VM keeps its image when the name moves", () =>
   withVmd((vmd) =>
     Effect.gen(function* () {
-      yield* refusedStart(vmd, { app: OLD });
-      yield* refusedStart(vmd, { app: NEW });
-      yield* refusedStart(vmd, {});
-      yield* refusedStart(vmd, { app: NEW }, { name: "other" });
-      yield* refusedStart(vmd, { app: NEW }, { run: OTHER_RUN });
+      vmd.refuseStarts();
 
+      vmd.images.set("app", OLD);
+      yield* refusedStart(vmd);
+      vmd.images.set("app", NEW);
+      yield* refusedStart(vmd);
+      vmd.images.delete("app");
+      yield* refusedStart(vmd);
+      vmd.images.set("app", NEW);
+      yield* refusedStart(vmd, { name: "other" });
+      yield* refusedStart(vmd, { run: OTHER_RUN });
+
+      const resolve = { request: "resolve", name: "app" };
       expect(vmd.requests).toMatchObject([
+        resolve,
         { image: OLD },
         { image: OLD },
         { image: OLD },
+        resolve,
         { image: NEW },
+        resolve,
         { image: NEW },
       ]);
     }),
   ));
 
-test("an image that the settings do not name is refused", () =>
+test("a name without an image is refused", () =>
   withVmd((vmd) =>
     Effect.gen(function* () {
-      expect(yield* refusedStart(vmd, { other: OLD })).toBe(
-        "ImageNotConfigured",
-      );
-      expect(vmd.requests).toEqual([]);
+      for (const image of ["app", "not a name"])
+        expect(yield* refusedStart(vmd, { image })).toBe("UnknownImageName");
+
+      expect(vmd.requests).toMatchObject([{ name: "app" }]);
     }),
   ));
 
 test("the worker stops only when a VM stops before its scope closes", () =>
   withVmd((vmd) =>
     Effect.gen(function* () {
+      vmd.images.set("app", OLD);
       const stopped = yield* Deferred.make<void>();
       const stop = Deferred.succeed(stopped, undefined).pipe(
         Effect.andThen(Effect.never),
@@ -152,10 +160,6 @@ test("the worker stops only when a VM stops before its scope closes", () =>
             yield* Deferred.await(stopped).pipe(Effect.timeout("2 seconds"));
           }),
         );
-      }).pipe(
-        Effect.provide(
-          vmsLayer(RUN, { socket: vmd.socket, images: { app: OLD } }, stop),
-        ),
-      );
+      }).pipe(Effect.provide(vmsLayer(RUN, { socket: vmd.socket }, stop)));
     }),
   ));

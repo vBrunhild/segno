@@ -7,8 +7,8 @@ API = f"{SERVER}/runs"
 AUTHORIZATION = "Authorization: Bearer a-token-for-the-tests"
 
 
-def import_image(directory: str) -> str:
-    return machine.succeed(f"segno-vmd import {directory}").strip()
+def import_image(name: str, directory: str) -> str:
+    return machine.succeed(f"segno-vmd import {name} {directory}").strip()
 
 
 def deploy(program: str) -> None:
@@ -70,24 +70,22 @@ machine.wait_for_unit("segno-vmd.service")
 machine.wait_for_unit("user@1000.service")
 machine.succeed(as_owner("podman load --input /etc/postgres-image"), timeout=600)
 
-image = import_image("/etc/vm-image/")
+image = import_image("test", "/etc/vm-image/")
 machine.succeed(
     "cp -rL /etc/vm-image /var/lib/other-image",
     "chmod -R u+w /var/lib/other-image",
     "jq '.memoryMib = 1023' /etc/vm-image/image.json > /var/lib/other-image/image.json",
 )
-other_image = import_image("/var/lib/other-image")
+other_image = import_image("other", "/var/lib/other-image")
 
 with subtest("the real service answers like the fake one"):
     machine.succeed(
         "runuser -u ada -- bun --no-install "
-        f"/etc/segno/check-service.js {image} {other_image}",
+        f"/etc/segno/check-service.js test {image} {other_image}",
         timeout=300,
     )
 
 with subtest("a run keeps its files when its worker or its VM stops"):
-    images = json.dumps({"test": image})
-    machine.succeed(f"cat > /run/segno-images <<'EOF'\nSEGNO_VM_IMAGES='{images}'\nEOF")
     machine.succeed("systemctl --user --machine ada@ start segno.service")
     # The port opens before the API is ready. Until then, the answer is 503.
     machine.wait_until_succeeds(f"curl --silent --fail -H '{AUTHORIZATION}' {API}/", timeout=60)

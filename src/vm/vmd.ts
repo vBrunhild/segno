@@ -14,6 +14,11 @@ export const ImageId = Schema.String.check(
 ).pipe(Schema.brand("ImageId"));
 export type ImageId = typeof ImageId.Type;
 
+export const ImageName = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/),
+).pipe(Schema.brand("ImageName"));
+export type ImageName = typeof ImageName.Type;
+
 /** The service does not run, or it closed the connection. */
 export class VmServiceUnavailable extends Schema.TaggedError<
   VmServiceUnavailable,
@@ -29,6 +34,12 @@ export class ImageNotImported extends Schema.TaggedError<
   ImageNotImported,
   { readonly brand: unique symbol }
 >()("ImageNotImported", { image: ImageId }) {}
+
+/** No imported image has this name. */
+export class UnknownImageName extends Schema.TaggedError<
+  UnknownImageName,
+  { readonly brand: unique symbol }
+>()("UnknownImageName", { imageName: Schema.String }) {}
 
 /** The disks of the VM belong to another image. */
 export class ImageMismatch extends Schema.TaggedError<
@@ -56,6 +67,11 @@ export class VmStartFailed extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("VmStartFailed", { reason: Schema.String, console: Schema.String }) {}
 
+const ResolveRefusal = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("unknown_image") }),
+  Schema.Struct({ type: Schema.Literal("internal"), reason: Schema.String }),
+]);
+
 const StartRefusal = Schema.Union([
   Schema.Struct({ type: Schema.Literal("unknown_image") }),
   Schema.Struct({ type: Schema.Literal("image_mismatch"), image: ImageId }),
@@ -74,6 +90,15 @@ const DeleteRefusal = Schema.Union([
   Schema.Struct({ type: Schema.Literal("vm_already_running") }),
   Schema.Struct({ type: Schema.Literal("internal"), reason: Schema.String }),
 ]);
+
+const decodeResolveAnswer = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Union([
+      Schema.Struct({ ok: Schema.Literal(true), image: ImageId }),
+      Schema.Struct({ ok: Schema.Literal(false), error: ResolveRefusal }),
+    ]),
+  ),
+);
 
 const decodeStartAnswer = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -158,6 +183,27 @@ const retryWhileInUse = <A, E extends { readonly _tag: string }, R>(
       ),
     }),
   );
+
+/** The name can move to another image at any time. */
+export const resolveImage = Effect.fn("resolveImage")(function* (options: {
+  readonly socket: string;
+  readonly name: ImageName;
+}) {
+  const { name } = options;
+  const connection = yield* openConnection(options.socket);
+
+  const line = yield* sendRequest(connection, { request: "resolve", name });
+  const answer = yield* decodeResolveAnswer(line).pipe(Effect.orDie);
+  if (answer.ok) return answer.image;
+
+  const { error } = answer;
+  switch (error.type) {
+    case "unknown_image":
+      return yield* new UnknownImageName({ imageName: name });
+    case "internal":
+      return yield* new VmServiceFailed({ reason: error.reason });
+  }
+}, Effect.scoped);
 
 /** The VM runs until the scope closes. The program in the VM may not listen yet. */
 export const requestStart = Effect.fn("requestStart")(function* (options: {

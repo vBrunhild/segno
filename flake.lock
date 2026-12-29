@@ -106,11 +106,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1798394410,
-        "narHash": "sha256-0evG1/BqiEHYHtZhVogTX73iyIJ/U89BHJFjORjOYk0=",
+        "lastModified": 1798562521,
+        "narHash": "sha256-e5aibcpmeJP/BmZNgE4EcGTICGK+mQ/AdbRrzVwhmXs=",
         "owner": "vBrunhild",
         "repo": "segno-vmd",
-        "rev": "8d1da27e6864afbda711ce3dc5b30c819f2ff92e",
+        "rev": "b1d5e488cc8743214637ca94ca91ae3ad639188b",
         "type": "github"
       },
       "original": {

@@ -46,7 +46,7 @@ async function withProcessWorkers<A, E>(
   } = {},
 ): Promise<A> {
   const {
-    vms = { socket: "/nonexistent", images: {} },
+    vms = { socket: "/nonexistent" },
     models = { radiusApiKey: Option.none() },
     costLimit = CostLimit.make(5),
     maxActiveRuns = 8,
@@ -553,7 +553,7 @@ test(
   20_000,
 );
 
-/** Runs a test against a server whose workers can start VMs from `TEST_IMAGE`. */
+/** Runs a test against a server whose workers can start VMs. */
 async function withVms<A, E>(
   body: (
     vmd: ReturnType<typeof startFakeVmd>,
@@ -561,11 +561,15 @@ async function withVms<A, E>(
 ) {
   const directory = await mkdtemp(join(tmpdir(), "vm-"));
   const program = startGuestProgram(directory);
-  const vmd = startFakeVmd({ directory, guestSocket: program.socket });
+  const vmd = startFakeVmd({
+    directory,
+    guestSocket: program.socket,
+    images: { test: TEST_IMAGE },
+  });
 
   try {
     await withProcessWorkers(body(vmd), {
-      vms: { socket: vmd.socket, images: { test: TEST_IMAGE } },
+      vms: { socket: vmd.socket },
     });
   } finally {
     vmd.close();
@@ -585,7 +589,7 @@ test(
           status: "succeeded",
           result: { restarted: true, output: "hello\n" },
         });
-        expect(vmd.requests[0]).toEqual({
+        expect(vmd.requests[1]).toEqual({
           request: "start",
           image: TEST_IMAGE,
           vm: VmId.make(`${id}-main`),

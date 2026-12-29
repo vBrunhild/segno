@@ -5,12 +5,13 @@ import type { RunId } from "../api.ts";
 import { ProcessWorker, retryOrStop } from "../process-worker-service.ts";
 import type { VmSettings } from "./settings.ts";
 import { startVm } from "./vm.ts";
-import { ImageId, VmId } from "./vmd.ts";
-
-export class ImageNotConfigured extends Schema.TaggedError<
-  ImageNotConfigured,
-  { readonly brand: unique symbol }
->()("ImageNotConfigured", { image: Schema.String }) {}
+import {
+  ImageId,
+  ImageName,
+  resolveImage,
+  UnknownImageName,
+  VmId,
+} from "./vmd.ts";
 
 export const vmIdOf = (runId: RunId, name: string) =>
   VmId.make(`${runId}-${name}`);
@@ -20,6 +21,8 @@ type Started = ReturnType<typeof startVm>;
 const decodeImage = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ image: ImageId })),
 );
+
+const decodeImageName = Schema.decodeUnknownEffect(ImageName);
 
 export class RunVms extends Context.Service<
   RunVms,
@@ -34,12 +37,12 @@ export class RunVms extends Context.Service<
       readonly image: string;
     }): Effect.Effect<
       Effect.Success<Started>,
-      Effect.Error<Started> | ImageNotConfigured,
+      Effect.Error<Started> | UnknownImageName,
       Scope.Scope
     >;
   }
 >()("segno/vm/RunVms") {
-  static readonly layer = (runId: RunId, { socket, images }: VmSettings) =>
+  static readonly layer = (runId: RunId, { socket }: VmSettings) =>
     Layer.effect(
       RunVms,
       Effect.gen(function* () {
@@ -47,22 +50,9 @@ export class RunVms extends Context.Service<
         const fs = yield* FileSystem.FileSystem;
         const worker = yield* ProcessWorker;
 
-        /** The first start fixes the image, because the disks fit only that image. */
-        const imageOfVm = Effect.fn("RunVms.imageOfVm")(function* (
+        const savedImage = Effect.fn("RunVms.savedImage")(function* (
           name: string,
-          imageName: string,
         ) {
-          const configured = Object.hasOwn(images, imageName)
-            ? images[imageName]
-            : undefined;
-
-          if (configured !== undefined)
-            yield* sql`
-              INSERT INTO virtual_machines (run_id, name, image)
-              VALUES (${runId}, ${name}, ${configured})
-              ON CONFLICT DO NOTHING
-            `.pipe(retryOrStop, Effect.provideService(ProcessWorker, worker));
-
           const [row] = yield* sql`
             SELECT image FROM virtual_machines
             WHERE run_id = ${runId} AND name = ${name}
@@ -72,10 +62,30 @@ export class RunVms extends Context.Service<
             Effect.flatMap((rows) => decodeImage(rows)),
             Effect.orDie,
           );
-          if (row === undefined)
-            return yield* new ImageNotConfigured({ image: imageName });
 
-          return row.image;
+          return row?.image;
+        });
+
+        /** The first start fixes the image, because the disks fit only that image. */
+        const imageOfVm = Effect.fn("RunVms.imageOfVm")(function* (
+          name: string,
+          imageName: string,
+        ) {
+          const saved = yield* savedImage(name);
+          if (saved !== undefined) return saved;
+
+          const parsed = yield* decodeImageName(imageName).pipe(
+            Effect.mapError(() => new UnknownImageName({ imageName })),
+          );
+          const image = yield* resolveImage({ socket, name: parsed });
+
+          yield* sql`
+            INSERT INTO virtual_machines (run_id, name, image)
+            VALUES (${runId}, ${name}, ${image})
+            ON CONFLICT DO NOTHING
+          `.pipe(retryOrStop, Effect.provideService(ProcessWorker, worker));
+
+          return image;
         });
 
         return RunVms.of({
