@@ -63,3 +63,10 @@ https://github.com/ranxianglei/acp-kernel （及 https://github.com/ranxianglei/
 涉及时）的链接。纯服务端或内嵌、无用户可见界面的用途，随附文档中包含上述声明即可。
 
 ```
+
+## Design skills
+
+The skills in `.agents/skills/` are for the agents that work on this repository. They are not part of the program. Each directory has its MIT licence.
+
+- `dashboard-design` is a changed copy of [dashboard-design-skill](https://github.com/abdiraimov-otabek/dashboard-design-skill) at `16253ae8fdb9a04c397baa3f58afc1de90b82d06`. It has no SwiftUI parts and no links to the products of the author.
+- `web-interface-guidelines` is a changed copy of [web-interface-guidelines](https://github.com/vercel-labs/web-interface-guidelines) at `434b7f91364665f2f733b310ec54809bf8f37937`. It has a new header.
