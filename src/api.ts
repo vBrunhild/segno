@@ -97,61 +97,6 @@ export const ApiKeyChoice = Schema.Record(Schema.String, Schema.String)
   );
 export type ApiKeyChoice = typeof ApiKeyChoice.Type;
 
-export const RunSummary = Schema.Struct({
-  id: RunId,
-
-  /** The run that started this one. */
-  parentId: Schema.NullOr(RunId),
-  workflow: Schema.String,
-
-  /** True if the run uses code that was not deployed for it. */
-  isTrial: Schema.Boolean,
-  apiKeys: ApiKeyChoice,
-  attempt: Schema.Int,
-  status: RunStatus,
-
-  /** The approvals that a run in progress waits for, oldest first. */
-  pendingApprovals: Schema.Array(Schema.String),
-
-  /** The child runs that a suspended run waits for. Any of them continues it. */
-  awaitedRuns: Schema.Array(
-    Schema.Struct({
-      /** Its name in the parent. */
-      name: Schema.String,
-
-      /** Null until the server starts it. */
-      id: Schema.NullOr(RunId),
-    }),
-  ),
-
-  /** When the next timer of a suspended run ends. */
-  wakesAt: Schema.NullOr(Schema.DateTimeUtcFromString),
-
-  /** The known cost of the model requests in dollars. */
-  cost: Schema.Finite,
-
-  /** False while a request runs, and after one that ended without a known cost. */
-  isCostComplete: Schema.Boolean,
-
-  /** A suspended run with at least this cost waits for a higher limit. */
-  costLimit: CostLimit,
-  createdAt: Schema.DateTimeUtcFromString,
-  endedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
-});
-export type RunSummary = typeof RunSummary.Type;
-
-export const Run = Schema.Struct({
-  ...RunSummary.fields,
-  input: Schema.Json,
-
-  /** What the workflow returned, if the run succeeded. */
-  result: Schema.NullOr(Schema.Json),
-
-  /** The reason, if the run failed or was cancelled. */
-  failure: Schema.NullOr(Schema.String),
-});
-export type Run = typeof Run.Type;
-
 const agentTurn = {
   agent: Schema.String,
   ask: Schema.String,
@@ -220,6 +165,67 @@ export const SavedRunEvent = Schema.Struct({
   event: RunEvent,
 });
 export type SavedRunEvent = typeof SavedRunEvent.Type;
+
+export const RunSummary = Schema.Struct({
+  id: RunId,
+
+  /** The run that started this one. */
+  parentId: Schema.NullOr(RunId),
+
+  /** Its name in the parent. */
+  name: Schema.NullOr(Schema.String),
+  workflow: Schema.String,
+
+  /** True if the run uses code that was not deployed for it. */
+  isTrial: Schema.Boolean,
+  apiKeys: ApiKeyChoice,
+  attempt: Schema.Int,
+  status: RunStatus,
+
+  /** The approvals that a run in progress waits for, oldest first. */
+  pendingApprovals: Schema.Array(Schema.String),
+
+  /** The child runs that a suspended run waits for. Any of them continues it. */
+  awaitedRuns: Schema.Array(
+    Schema.Struct({
+      /** Its name in the parent. */
+      name: Schema.String,
+
+      /** Null until the server starts it. */
+      id: Schema.NullOr(RunId),
+    }),
+  ),
+
+  /** When the next timer of a suspended run ends. */
+  wakesAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+
+  /** The last event of a running run, without logs. */
+  lastEvent: Schema.NullOr(SavedRunEvent),
+
+  /** The known cost of the model requests in dollars. */
+  cost: Schema.Finite,
+
+  /** False while a request runs, and after one that ended without a known cost. */
+  isCostComplete: Schema.Boolean,
+
+  /** A suspended run with at least this cost waits for a higher limit. */
+  costLimit: CostLimit,
+  createdAt: Schema.DateTimeUtcFromString,
+  endedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+});
+export type RunSummary = typeof RunSummary.Type;
+
+export const Run = Schema.Struct({
+  ...RunSummary.fields,
+  input: Schema.Json,
+
+  /** What the workflow returned, if the run succeeded. */
+  result: Schema.NullOr(Schema.Json),
+
+  /** The reason, if the run failed or was cancelled. */
+  failure: Schema.NullOr(Schema.String),
+});
+export type Run = typeof Run.Type;
 
 export const ConversationPart = Schema.TaggedUnion({
   Text: { text: Schema.String },

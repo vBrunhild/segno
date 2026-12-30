@@ -3,16 +3,35 @@ import type { SavedRunEvent } from "../api.ts";
 
 type SavedEvent = typeof SavedRunEvent.Encoded;
 
+export interface Ask {
+  readonly agent: string;
+  readonly ask: string;
+}
+
+export interface Turn extends Ask {
+  readonly turn: number;
+}
+
+export type Work =
+  | { readonly type: "step"; readonly step: string }
+  | ({ readonly type: "request"; readonly model: string } & Turn)
+  | ({
+      readonly type: "tool";
+      readonly tool: string;
+
+      /** The place among the tool calls of the turn. */
+      readonly index: number;
+    } & Turn);
+
 export interface Activity {
   /** The number of the event that started it. */
   readonly number: number;
-  readonly name: string;
+  readonly work: Work;
   readonly startedAt: string;
   readonly endedAt: string | null;
 
   /** Interrupted: the worker stopped first, so the real end is unknown and `endedAt` is null. */
   readonly state: "running" | "done" | "failed" | "interrupted";
-  readonly details: ReadonlyArray<string>;
 
   /** In dollars, for a request with a known cost. */
   readonly cost: number | null;
@@ -24,11 +43,6 @@ export interface Problem {
   readonly text: string;
 }
 
-export interface Ask {
-  readonly agent: string;
-  readonly ask: string;
-}
-
 export interface Timeline {
   /** The number of the last event. */
   readonly lastNumber: number;
@@ -37,8 +51,6 @@ export interface Timeline {
   readonly turns: number;
   readonly isCancelRequested: boolean;
 
-  /** In the order of their first request. */
-  readonly asks: ReadonlyArray<Ask>;
   readonly runningByKey: ReadonlyMap<string, number>;
   readonly turnKeys: ReadonlySet<string>;
 }
@@ -49,14 +61,9 @@ export const emptyTimeline: Timeline = {
   problems: [],
   turns: 0,
   isCancelRequested: false,
-  asks: [],
   runningByKey: new Map(),
   turnKeys: new Set(),
 };
-
-interface Turn extends Ask {
-  readonly turn: number;
-}
 
 const PROBLEM_LEVELS = ["WARN", "ERROR", "FATAL"];
 
@@ -84,7 +91,6 @@ export function addEvents(
 ): Timeline {
   const activities = [...timeline.activities];
   const problems = [...timeline.problems];
-  const asks = [...timeline.asks];
   const runningByKey = new Map(timeline.runningByKey);
   const turnKeys = new Set(timeline.turnKeys);
   let { isCancelRequested } = timeline;
@@ -102,20 +108,15 @@ export function addEvents(
   };
 
   for (const { number, createdAt, event } of events) {
-    const start = (
-      key: string,
-      name: string,
-      details: ReadonlyArray<string> = [],
-    ) => {
+    const start = (key: string, work: Work) => {
       interrupt(key);
       runningByKey.set(key, activities.length);
       activities.push({
         number,
-        name,
+        work,
         startedAt: createdAt,
         endedAt: null,
         state: "running",
-        details,
         cost: null,
       });
     };
@@ -123,21 +124,16 @@ export function addEvents(
     const end = (
       key: string,
       state: "done" | "failed",
-      more: {
-        readonly details: ReadonlyArray<string>;
-        readonly cost: number | null;
-      } = { details: [], cost: null },
+      cost: number | null = null,
     ) => {
       const index = runningByKey.get(key);
       if (index === undefined) return;
 
-      const activity = activities[index]!;
       activities[index] = {
-        ...activity,
+        ...activities[index]!,
         endedAt: createdAt,
         state,
-        details: [...activity.details, ...more.details],
-        cost: more.cost,
+        cost,
       };
       runningByKey.delete(key);
     };
@@ -163,7 +159,7 @@ export function addEvents(
       }
 
       case "StepStarted":
-        start(stepKey(event.step), `Step ${event.step}`);
+        start(stepKey(event.step), { type: "step", step: event.step });
         break;
 
       case "StepEnded":
@@ -173,22 +169,14 @@ export function addEvents(
         break;
 
       case "RequestStarted": {
-        const { agent, ask } = event;
-        const isKnownAsk = asks.some(
-          (known) => known.agent === agent && known.ask === ask,
-        );
-        if (!isKnownAsk) asks.push({ agent, ask });
-
+        const { agent, ask, turn, model } = event;
         turnKeys.add(requestKey(event));
-        start(requestKey(event), `Request of ${nameOf(event)}`, [event.model]);
+        start(requestKey(event), { type: "request", agent, ask, turn, model });
         break;
       }
 
       case "RequestEnded":
-        end(requestKey(event), "done", {
-          details: [event.finishReason],
-          cost: event.cost,
-        });
+        end(requestKey(event), "done", event.cost);
         break;
 
       case "RequestFailed":
@@ -196,9 +184,11 @@ export function addEvents(
         addProblem(`Request of ${nameOf(event)} failed: ${event.reason}`);
         break;
 
-      case "ToolStarted":
-        start(toolKey(event), `Tool ${event.tool} of ${nameOf(event)}`);
+      case "ToolStarted": {
+        const { agent, ask, turn, index, tool } = event;
+        start(toolKey(event), { type: "tool", agent, ask, turn, index, tool });
         break;
+      }
 
       case "ToolEnded":
         end(toolKey(event), event.isFailure ? "failed" : "done");
@@ -241,7 +231,6 @@ export function addEvents(
     problems,
     turns: turnKeys.size,
     isCancelRequested,
-    asks,
     runningByKey,
     turnKeys,
   };

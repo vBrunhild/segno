@@ -25,5 +25,5 @@ in
 
     # Change it after each change of bun.lock.
     outputHashMode = "recursive";
-    outputHash = "sha256-/Q9EK9+PwxKRvTxv2yhWG1PN6RnTj7tRy0bkLhrHc40=";
+    outputHash = "sha256-20VBEBX4z3Eq3UmxdbieNN3GUm15nWXxT8O5uw31tiQ=";
   }

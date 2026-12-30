@@ -118,7 +118,13 @@ In `src/`, use the Effect module if there is one: `effect/http-api` for HTTP, `e
 
 ## The live board
 
-The files in `src/board` run in the browser. They do not use Effect, and import only types from `src/api.ts`. Add each new file to `src/server/board.ts`. Put text into the page only with the functions of `src/board/dom.ts`.
+The files in `src/board` run in the browser. They use Solid 2 and no Effect, and import only types from `src/api.ts`.
+
+- Read `node_modules/solid-js/CHEATSHEET.md` before you write a component. Solid 2 is different from Solid 1 and React.
+- Put logic into files without components, such as `waterfall.ts`, and test it there.
+- Give each `<For>` over data from the API a key. Without one, each answer replaces the elements, and the focus and the selected text are lost.
+- Never use `innerHTML`. Solid puts text into the page as text.
+- Use the skills in `.agents/skills` for the design.
 
 ## Tests
 

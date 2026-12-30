@@ -668,8 +668,10 @@ The server has a web page for the owner. It shows what each run does and did.
 - The page shows the conversation of each agent. The API builds it from the saved steps, so a conversation is also there after the run ended. A part in an unknown format appears as JSON.
 - On the page of a run, the owner can approve, raise the cost limit and cancel. Each action needs a confirmation. It shows the workflow, the run, its status, its cost and its limit, and never text from an agent.
 - `segno board` opens the page signed in, so the owner never sees the token. The link has a code that works once, for one minute. The page exchanges the code for the token and removes the code from the address. The browser keeps the token in `localStorage`, and the page sends it as a bearer token. A cookie is not safe here, because browsers send it to all ports of `127.0.0.1`.
-- All text from the API enters the page as text and never as HTML. The page has no links from this text. The content security policy of the page allows only its own files and requires trusted types.
-- The server builds the script when it starts, from text that is part of the program. There is no build step and no package for the page.
+- All text from the API enters the page as text and never as HTML. The page has no links from this text. The content security policy of the page allows only its own files and requires trusted types. Its one policy, `solid`, is for the templates that the compiler of Solid writes.
+- The left side lists the runs, each child run below its parent. The right side shows one run: what it does now, and a timeline with one row for each step and each question to an agent. A row opens the conversation.
+- The page uses Solid, because it updates each second and must keep the focus, the selected text and the open rows. It does not use the Effect client, which makes the script almost three times as large.
+- The server builds the script when it starts, so there is no build step.
 
 Segno uses ParadeDB as its Postgres server. The first version uses only standard Postgres features. Search over old conversations can use ParadeDB later.
 

@@ -5,10 +5,9 @@ import {
   formatApiKeys,
   formatCost,
   formatDollars,
-  formatDuration,
   formatJson,
-  formatTime,
   formatWorkflow,
+  runDuration,
   waitsOf,
 } from "../board/format.ts";
 
@@ -17,6 +16,8 @@ const withoutControlCharacters = (text: string) =>
   text.replaceAll(/[^\P{Cc}\n\t]/gu, "");
 
 const print = (text: string) => Console.log(withoutControlCharacters(text));
+
+const formatTime = (time: string) => new Date(time).toLocaleString();
 
 const encodeRun = Schema.encodeEffect(Run);
 const encodeRuns = Schema.encodeEffect(Schema.Array(RunSummary));
@@ -39,7 +40,7 @@ export const printRun = Effect.fn("printRun")(function* (value: Run) {
     ["Cost", `${formatCost(run)} of ${formatDollars(run.costLimit)}`],
     ["API keys", formatApiKeys(run) || "default"],
     ["Started", formatTime(run.createdAt)],
-    ["Duration", formatDuration(run.createdAt, run.endedAt)],
+    ["Duration", runDuration(run, Date.now())],
   ];
   const texts = [
     ["Input", formatJson(run.input)],

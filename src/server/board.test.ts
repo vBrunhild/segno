@@ -95,10 +95,34 @@ const signInLink = Effect.fn("signInLink")(function* (url: string) {
   return `${url}/#code=${code}`;
 });
 
+const countOf = (view: Bun.WebView, selector: string) =>
+  evaluate<number>(
+    view,
+    `document.querySelectorAll(${JSON.stringify(selector)}).length`,
+  );
+
+const waitForElements = (view: Bun.WebView, selector: string, count: number) =>
+  countOf(view, selector).pipe(
+    Effect.repeat({
+      until: (current) => current === count,
+      schedule: Schedule.spaced("50 millis"),
+    }),
+    Effect.timeout("10 seconds"),
+  );
+
+const ACTIVITY = "[aria-label=Now] .activity";
+const ROW = "[aria-label=Timeline] .entry";
+
+const textsOf = (view: Bun.WebView, selector: string) =>
+  evaluate<ReadonlyArray<string>>(
+    view,
+    `[...document.querySelectorAll(${JSON.stringify(selector)})].map((element) => element.innerText)`,
+  );
+
 /** Signs in, and then opens the page with this hash. */
 const openBoard = Effect.fn("openBoard")(function* (url: string, hash = "#/") {
   const view = yield* openPage(yield* signInLink(url));
-  yield* waitForText(view, "Runs");
+  yield* waitForElements(view, "nav", 1);
   yield* evaluate(view, `location.hash = ${JSON.stringify(hash)}`);
 
   return view;
@@ -114,15 +138,6 @@ const openRunningRun = Effect.fn("openRunningRun")(function* (url: string) {
 
   return { run, view };
 });
-
-/** The text of each row in the section with this title. */
-const rowsOf = (view: Bun.WebView, title: string) =>
-  evaluate<ReadonlyArray<string>>(
-    view,
-    `[...document.querySelectorAll('section')]
-      .filter((section) => !section.hidden && section.querySelector('h2').textContent === ${JSON.stringify(title)})
-      .flatMap((section) => [...section.querySelectorAll('tbody tr')].map((row) => row.innerText))`,
-  );
 
 /** Saves a step as the engine does. */
 const saveStep = Effect.fn("saveStep")(function* (
@@ -201,7 +216,7 @@ test("a link signs in once, and a reload keeps the token", () =>
       yield* evaluate(view, "localStorage.clear()");
       yield* evaluate(view, `location.href = ${JSON.stringify(link)}`);
       yield* waitForText(view, "This link was already used or is too old");
-      yield* waitForText(view, "Run `segno board` to sign in");
+      yield* waitForText(view, "Run segno board to sign in");
       expect(
         yield* evaluate<string>(view, "document.body.innerText"),
       ).not.toContain("First");
@@ -212,7 +227,7 @@ test("without the right token, the page tells how to sign in", () =>
   withBoard((url) =>
     Effect.gen(function* () {
       const view = yield* openPage(url);
-      yield* waitForText(view, "Run `segno board` to sign in");
+      yield* waitForText(view, "Run segno board to sign in");
       expect(
         yield* evaluate<number>(
           view,
@@ -229,7 +244,7 @@ test("without the right token, the page tells how to sign in", () =>
       yield* evaluate(view, "localStorage.setItem('segno-token', 'wrong')");
       yield* Effect.promise(() => view.reload());
       yield* waitForText(view, "The server refused the token");
-      yield* waitForText(view, "Run `segno board` to sign in");
+      yield* waitForText(view, "Run segno board to sign in");
       expect(yield* evaluate<number>(view, "localStorage.length")).toBe(0);
     }),
   ));
@@ -271,7 +286,7 @@ test("an update of the list keeps the focus", () =>
       const run = yield* submit("First");
       const view = yield* openBoard(url);
       yield* waitForText(view, "First");
-      yield* evaluate(view, "document.querySelector('td a').focus()");
+      yield* evaluate(view, "document.querySelector('nav a.name').focus()");
 
       yield* submit("Second");
       yield* waitForText(view, "Second");
@@ -291,17 +306,17 @@ test("a run that ends moves down and keeps the focus", () =>
       const second = yield* submit("Second");
       const view = yield* openBoard(url);
       yield* waitForText(view, "Second");
-      yield* evaluate(view, "document.querySelector('td a').focus()");
+      yield* evaluate(view, "document.querySelector('nav a.name').focus()");
 
       yield* sql`UPDATE runs SET status = 'succeeded', ended_at = now() WHERE id = ${second.id}`;
-      yield* waitForText(view, "succeeded");
+      yield* waitForElements(view, "nav .succeeded.row", 1);
 
       expect(
         yield* evaluate<unknown>(
           view,
-          "[document.activeElement.hash, document.querySelector('td a').textContent]",
+          "[document.activeElement.hash, document.querySelector('nav a.name').textContent]",
         ),
-      ).toEqual([`#/runs/${second.id}`, "tests/First"]);
+      ).toEqual([`#/runs/${second.id}`, "First"]);
     }),
   ));
 
@@ -312,6 +327,7 @@ test("a run links to the child runs that it waits for", () =>
       const parent = yield* submit("First");
       const child = yield* submit("Second");
       yield* sql`UPDATE runs SET status = 'suspended' WHERE id = ${parent.id}`;
+      yield* sql`UPDATE runs SET parent_id = ${parent.id} WHERE id = ${child.id}`;
       yield* sql`
         INSERT INTO child_runs (parent_id, name, workflow, input, again, run_id) VALUES
           (${parent.id}, 'awaited', 'tests/Second', '{}', false, ${child.id}),
@@ -324,17 +340,16 @@ test("a run links to the child runs that it waits for", () =>
       `;
 
       const view = yield* openBoard(url);
-      const linkOf = `[...document.querySelectorAll('a')].find((link) => link.textContent === 'Run: awaited')`;
+      const linkOf = `[...document.querySelectorAll('a')].find((link) => link.className === '' && link.textContent === 'awaited')`;
 
       for (const hash of ["#/", `#/runs/${parent.id}`]) {
         yield* evaluate(view, `location.hash = ${JSON.stringify(hash)}`);
-        yield* waitForText(view, hash === "#/" ? "Runs" : "Input");
-        yield* waitForText(view, "Run: awaited");
-        yield* waitForText(view, "Run: not started");
+        yield* waitForElements(view, "main h1", hash === "#/" ? 0 : 1);
+        yield* waitForText(view, "Waits for awaited, not started");
 
         expect(
           yield* evaluate<string>(view, "document.body.innerText"),
-        ).not.toContain("Run: other");
+        ).not.toContain("other");
         expect(yield* evaluate<string>(view, `${linkOf}.hash`)).toBe(
           `#/runs/${child.id}`,
         );
@@ -342,7 +357,7 @@ test("a run links to the child runs that it waits for", () =>
 
       yield* sql`UPDATE runs SET status = 'succeeded', ended_at = now() WHERE id = ${child.id}`;
       yield* evaluate(view, `${linkOf}.click()`);
-      yield* waitForText(view, "tests/Second");
+      yield* waitForText(view, "tests/Second · started by First");
       yield* waitForText(view, "succeeded");
     }),
   ));
@@ -359,14 +374,15 @@ test("the list shows what a run waits for", () =>
       yield* sql`INSERT INTO model_requests (id, run_id, step, cost) VALUES (${crypto.randomUUID()}, ${second.id}, 'a', 5)`;
 
       const view = yield* openBoard(url);
-      yield* waitForText(view, "Approval: merge");
-      yield* waitForText(view, "A higher cost limit");
+      yield* waitForText(view, "Waits for approval of merge");
+      yield* waitForText(view, "Waits for a higher cost limit");
+      yield* waitForText(view, "2 need you");
 
       yield* sql`UPDATE runs SET status = 'failed', ended_at = now()`;
-      yield* waitForText(view, "failed");
+      yield* waitForText(view, "Failed after");
       const text = yield* evaluate<string>(view, "document.body.innerText");
-      expect(text).not.toContain("Approval:");
-      expect(text).not.toContain("A higher cost limit");
+      expect(text).not.toContain("Waits for");
+      expect(text).not.toContain("need you");
       expect(text).toContain("$5.00");
     }),
   ));
@@ -389,19 +405,18 @@ test("the page of a run follows its steps", () =>
       const { run, view } = yield* openRunningRun(url);
 
       yield* insertEvent(run.id, stepStarted("build"));
-      yield* waitForText(view, "Step build");
-      const [before] = yield* rowsOf(view, "Now");
+      yield* waitForElements(view, ACTIVITY, 1);
+      const [before] = yield* textsOf(view, ACTIVITY);
       yield* Effect.sleep("2500 millis");
-      const [after] = yield* rowsOf(view, "Now");
-      expect(after).toContain("Step build");
+      const [after] = yield* textsOf(view, ACTIVITY);
+      expect(after).toContain("build");
       expect(after).not.toBe(before);
 
       yield* insertEvent(run.id, stepEnded("build"));
-      yield* waitForText(view, "done");
-      expect(yield* rowsOf(view, "Now")).toEqual([]);
+      yield* waitForElements(view, ACTIVITY, 0);
 
-      yield* insertEvent(run.id, stepStarted("test"));
-      yield* waitForText(view, "Step test");
+      yield* insertEvent(run.id, stepStarted("check"));
+      yield* waitForElements(view, ACTIVITY, 1);
       yield* Effect.gen(function* () {
         yield* insertEvent(run.id, {
           _tag: "Ended",
@@ -411,15 +426,15 @@ test("the page of a run follows its steps", () =>
         yield* sql`UPDATE runs SET status = 'succeeded', result = '{"pages": 3}', ended_at = now() WHERE id = ${run.id}`;
       }).pipe(sql.withTransaction);
       yield* waitForText(view, '"pages": 3');
-      expect(yield* rowsOf(view, "Now")).toEqual([]);
-      expect(yield* rowsOf(view, "History")).toEqual([
-        expect.stringMatching(/^Step build\tdone/),
-        expect.stringMatching(/^Step test\tinterrupted/),
+      expect(yield* countOf(view, ACTIVITY)).toBe(0);
+      expect(yield* textsOf(view, ROW)).toEqual([
+        expect.stringMatching(/^build\s+\d+ s$/),
+        expect.stringMatching(/^check\s+—\s+interrupted$/),
       ]);
 
       const countRequests = evaluate<number>(
         view,
-        "performance.getEntriesByType('resource').length",
+        "performance.getEntriesByType('resource').filter(({ name }) => name.includes('/runs/')).length",
       );
       const requests = yield* countRequests;
       yield* Effect.sleep("2500 millis");
@@ -427,21 +442,27 @@ test("the page of a run follows its steps", () =>
     }),
   ));
 
-test("a run with many events shows each activity once", () =>
+test("a run with many events shows its last steps first", () =>
   withBoard((url) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const run = yield* submit("First");
       yield* sql`
         INSERT INTO run_events (run_id, number, event)
-        SELECT ${run.id}, number, json_build_object('_tag', 'StepStarted', 'step', 'step-' || number)
+        SELECT ${run.id}, number, CASE number % 2
+          WHEN 1 THEN json_build_object('_tag', 'StepStarted', 'step', 'step-' || (number + 1) / 2)
+          ELSE json_build_object('_tag', 'StepEnded', 'step', 'step-' || number / 2, 'failure', NULL)
+        END
         FROM generate_series(1, 2500) AS number
       `;
       yield* sql`UPDATE runs SET event_count = 2500 WHERE id = ${run.id}`;
 
       const view = yield* openBoard(url, `#/runs/${run.id}`);
-      yield* waitForText(view, "step-2500");
-      expect(yield* rowsOf(view, "Now")).toHaveLength(2_500);
+      yield* waitForText(view, "step-1250");
+      expect(yield* countOf(view, ROW)).toBe(200);
+
+      yield* clickButton(view, "1050 earlier");
+      yield* waitForElements(view, ROW, 1_250);
     }),
   ));
 
@@ -450,17 +471,18 @@ test("the page of a run shows the events of a lost connection once", () =>
     Effect.gen(function* () {
       const { run, view } = yield* openRunningRun(url);
       yield* insertEvent(run.id, stepStarted("build"));
-      yield* waitForText(view, "Step build");
+      yield* waitForElements(view, ACTIVITY, 1);
 
       yield* setOffline(view, true);
       yield* waitForText(view, "No connection to the server");
       yield* insertEvent(run.id, stepEnded("build"));
-      yield* insertEvent(run.id, stepStarted("test"));
+      yield* insertEvent(run.id, stepStarted("check"));
       yield* setOffline(view, false);
-      yield* waitForText(view, "Step test");
+      yield* waitForElements(view, ROW, 2);
 
-      expect(yield* rowsOf(view, "History")).toHaveLength(1);
-      expect(yield* rowsOf(view, "Now")).toHaveLength(1);
+      expect(yield* textsOf(view, ACTIVITY)).toEqual([
+        expect.stringContaining("check"),
+      ]);
     }),
   ));
 
@@ -494,8 +516,13 @@ test("the page shows the conversation of an agent", () =>
         model: "radius/model-a",
       });
 
-      yield* waitForText(view, "worker / fix #1");
-      yield* Effect.promise(() => view.click("summary"));
+      yield* waitForText(view, "fix #1 · turn 1 · radius/model-a");
+      yield* Effect.promise(() => view.click("[aria-label=Timeline] summary"));
+      yield* waitForText(view, "look");
+      yield* evaluate(
+        view,
+        "document.querySelectorAll('.conversation details').forEach((turn) => (turn.open = true))",
+      );
       yield* waitForText(view, "Fix the page.");
       yield* waitForText(view, "I read the page.");
       yield* waitForText(view, '"at": "a.ts"');
@@ -679,12 +706,7 @@ test("an ended run refuses a change and has no buttons", () =>
       yield* waitForText(view, "The run has ended");
       yield* clickButton(view, "Back", "dialog");
       yield* waitForText(view, "The end");
-      expect(
-        yield* evaluate<boolean>(
-          view,
-          "document.querySelector('.actions').checkVisibility()",
-        ),
-      ).toBe(false);
+      expect(yield* countOf(view, ".actions")).toBe(0);
     }),
   ));
 
@@ -715,7 +737,8 @@ test("a run that does not exist has a link to all runs", () =>
       yield* waitForText(view, "This run does not exist");
 
       yield* Effect.promise(() => view.click("main a"));
-      yield* waitForText(view, "First");
+      yield* waitForElements(view, "main a", 0);
+      expect(yield* evaluate<string>(view, "location.hash")).toBe("#/");
     }),
   ));
 
@@ -736,21 +759,21 @@ test("the board marks a trial", () =>
       yield* submit("Second");
 
       const view = yield* openBoard(url);
-      yield* waitForText(view, "tests/Second");
+      yield* waitForText(view, "Second");
       const names = yield* evaluate<ReadonlyArray<string>>(
         view,
-        "[...document.querySelectorAll('td a')].map((name) => name.textContent)",
+        "[...document.querySelectorAll('nav a.name')].map((name) => name.textContent)",
       );
-      expect(names).toEqual(["tests/Second", "tests/First (trial, not live)"]);
+      expect(names).toEqual(["Second", "First (trial)"]);
 
-      yield* Effect.promise(() => view.click("tr:last-child td a"));
+      yield* Effect.promise(() => view.click("nav li:last-child a.name"));
       yield* waitForText(view, "Approve merge");
       expect(
         yield* evaluate<string>(
           view,
           "document.querySelector('h1').textContent",
         ),
-      ).toBe("tests/First (trial, not live)");
+      ).toBe("First (trial)");
 
       yield* clickButton(view, "Approve merge", ".actions");
       expect(yield* dialogFacts(view)).toContain(

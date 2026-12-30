@@ -150,7 +150,9 @@ export class Runs extends Context.Service<
         });
 
         const summaryColumns = sql`${sql.literal(
-          `runs.id, runs.parent_id AS "parentId", runs.workflow, runs.work_key IS NULL AS "isTrial", runs.api_keys AS "apiKeys", runs.attempt, runs.status, runs.created_at AS "createdAt", runs.ended_at AS "endedAt",
+          `runs.id, runs.parent_id AS "parentId",
+          (SELECT name FROM child_runs WHERE parent_id = runs.parent_id AND run_id = runs.id LIMIT 1) AS name,
+          runs.workflow, runs.work_key IS NULL AS "isTrial", runs.api_keys AS "apiKeys", runs.attempt, runs.status, runs.created_at AS "createdAt", runs.ended_at AS "endedAt",
           runs.cost_limit AS "costLimit",
           (SELECT coalesce(json_agg(name ORDER BY requested_at, name), '[]') FROM approvals
             WHERE run_id = runs.id AND given_at IS NULL AND runs.ended_at IS NULL) AS "pendingApprovals",
@@ -160,6 +162,11 @@ export class Runs extends Context.Service<
               AND child.refusal IS NULL AND child_run.ended_at IS NULL
               AND EXISTS (SELECT 1 FROM child_run_waits wait
                 WHERE wait.parent_id = runs.id AND NOT wait.is_signalled AND wait.runs @> to_jsonb(child.name))) AS "awaitedRuns",
+          CASE WHEN runs.status = 'running' THEN
+            (SELECT json_build_object('number', number, 'createdAt', created_at, 'event', event) FROM run_events
+              WHERE run_id = runs.id AND event->>'_tag' <> 'LogWritten'
+              ORDER BY number DESC LIMIT 1)
+          END AS "lastEvent",
           (SELECT coalesce(sum(cost), 0) FROM model_requests WHERE run_id = runs.id) AS cost,
           NOT EXISTS (SELECT 1 FROM model_requests WHERE run_id = runs.id AND cost IS NULL) AS "isCostComplete"`,
         )},

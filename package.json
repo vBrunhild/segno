@@ -13,8 +13,11 @@
   "dependencies": {
     "@effect/platform-bun": "4.2.1",
     "@effect/sql-pg": "4.2.1",
+    "@solidjs/compiler": "2.0.5",
+    "@solidjs/web": "2.0.6",
     "@types/bun": "latest",
-    "effect": "4.2.1"
+    "effect": "4.2.1",
+    "solid-js": "2.0.6"
   },
   "devDependencies": {
     "@effect/tsgo": "0.79.0",

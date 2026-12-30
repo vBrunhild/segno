@@ -150,7 +150,7 @@ describe("activities", () => {
     expect(statesOf(timeline)).toEqual(["failed", "failed", "done"]);
     expect(timeline.turns).toBe(1);
     expect(timeline.activities[2]).toMatchObject({
-      details: ["radius/model-a", "stop"],
+      work: { type: "request", agent: "worker", turn: 1 },
       cost: 0.25,
     });
   });
@@ -204,18 +204,5 @@ test("problems keep the order of the events, without other logs", () => {
     "Tool look of worker / fix, turn 1 failed",
     "ERROR: A log with ERROR",
     "FATAL: A log with FATAL",
-  ]);
-});
-
-test("the agents and their questions keep the order of the first request", () => {
-  const { asks } = timelineOf(
-    requestStarted(),
-    { ...requestStarted(), agent: "reviewer" } as RunEvent,
-    requestStarted(2),
-  );
-
-  expect(asks).toEqual([
-    { agent: "worker", ask: "fix" },
-    { agent: "reviewer", ask: "fix" },
   ]);
 });

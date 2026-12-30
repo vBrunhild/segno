@@ -1,4 +1,5 @@
 /** Serves the page of `src/board`. The files contain no data, so they need no token. */
+import { transformAsync } from "@solidjs/compiler";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { join } from "node:path";
@@ -18,16 +19,32 @@ const HEADERS = {
     "form-action 'none'",
     "frame-ancestors 'none'",
     "require-trusted-types-for 'script'",
+    "trusted-types solid",
   ].join("; "),
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "Cache-Control": "no-cache",
 };
 
+const solid: Bun.BunPlugin = {
+  name: "solid",
+  setup: (build) => {
+    build.onLoad({ filter: /\.tsx$/ }, async ({ path }) => {
+      const source = await Bun.file(path).text();
+      const { code } = await transformAsync(source, { filename: path });
+
+      return { contents: code, loader: "ts" };
+    });
+  },
+};
+
 const bundle = Effect.promise(async () => {
   const { outputs } = await Bun.build({
-    entrypoints: [join(import.meta.dir, "../board/main.ts")],
+    entrypoints: [join(import.meta.dir, "../board/main.tsx")],
     target: "browser",
+    minify: true,
+    define: { "process.env.NODE_ENV": '"production"' },
+    plugins: [solid],
   });
 
   return outputs[0]!.text();

@@ -10,11 +10,10 @@ interface Request {
   readonly path: string;
   /** Null only for the sign-in. */
   readonly token: string | null;
-  readonly signal: AbortSignal;
 }
 
 async function request<Body>(
-  { path, token, signal }: Request,
+  { path, token }: Request,
   options: {
     readonly init: RequestInit;
     readonly readBody: (response: Response) => Promise<Body>;
@@ -27,7 +26,6 @@ async function request<Body>(
         ...(token === null ? {} : { authorization: `Bearer ${token}` }),
         "content-type": "application/json",
       },
-      signal,
     });
     if (response.status === 401) return { _tag: "Refused" };
     if (response.status === 404) return { _tag: "NotFound" };
@@ -54,9 +52,9 @@ export const post = (options: Request, payload: unknown) =>
   });
 
 /** Exchanges the code of a link from `segno board` for the token. */
-export const signIn = (code: string, signal: AbortSignal) =>
+export const signIn = (code: string) =>
   request(
-    { path: "/board/sign-in", token: null, signal },
+    { path: "/board/sign-in", token: null },
     {
       init: { method: "POST", body: JSON.stringify({ code }) },
       readBody: async (response) =>

@@ -75,7 +75,7 @@ test("status shows the runs in progress and the last ended runs", async () => {
   expect(exitCode).toBe(0);
   const [, first, ...ended] = stdout.trimEnd().split("\n");
   expect(first).toContain(waiting);
-  expect(first).toContain("Approval: merge");
+  expect(first).toContain("approval of merge");
   expect(ended.map((line) => /tests\/(\w+)/.exec(line)?.[1])).toEqual(
     Array.from({ length: 10 }, (_, index) => `Ended${index + 1}`),
   );
