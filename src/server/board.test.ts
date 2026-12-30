@@ -605,6 +605,72 @@ test("the page shows the conversation of an agent", () =>
     }),
   ));
 
+test("a new turn keeps the scroll position of a result", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const { run, view } = yield* openRunningRun(url);
+      const saveTurn = Effect.fn("saveTurn")(function* (turn: number) {
+        yield* saveStep(run.id, `agent/worker/fix #1/${turn}/request`, {
+          prompt: {
+            content: [
+              {
+                role: "assistant",
+                content: [
+                  { type: "tool-call", name: "look", params: { at: turn } },
+                ],
+              },
+            ],
+          },
+        });
+        yield* saveStep(run.id, `agent/worker/fix #1/${turn}/tool/0`, {
+          isFailure: false,
+          result: "a line\n".repeat(500),
+        });
+        yield* insertEvent(run.id, {
+          _tag: "RequestStarted",
+          agent: "worker",
+          ask: "fix #1",
+          turn,
+          model: "radius/model-a",
+        });
+      });
+      const scrollTop = evaluate<number>(
+        view,
+        "document.querySelector('.conversation h4.scrolled + pre').scrollTop",
+      );
+      const loads = evaluate<number>(
+        view,
+        "performance.getEntriesByType('resource').filter(({ name }) => name.includes('/conversation?')).length",
+      );
+
+      yield* saveStep(run.id, "agent/worker/fix #1/prompt", "Fix the page.");
+      yield* saveTurn(1);
+      yield* waitForText(view, "fix #1 · turn 1 · radius/model-a");
+      yield* Effect.promise(() => view.click("[aria-label=Timeline] summary"));
+      yield* waitForElements(view, ".conversation details", 2);
+      yield* evaluate(
+        view,
+        `(() => {
+          const turn = document.querySelectorAll(".conversation details")[1];
+          turn.open = true;
+          const title = [...turn.querySelectorAll("h4")].at(-1);
+          title.classList.add("scrolled");
+          title.nextElementSibling.scrollTop = 100;
+        })()`,
+      );
+      expect(yield* scrollTop).toBe(100);
+
+      const loadsBefore = yield* loads;
+      yield* Effect.sleep("2500 millis");
+      expect(yield* loads).toBe(loadsBefore);
+      expect(yield* scrollTop).toBe(100);
+
+      yield* saveTurn(2);
+      yield* waitForElements(view, ".conversation details", 3);
+      expect(yield* scrollTop).toBe(100);
+    }),
+  ));
+
 const clickButton = (view: Bun.WebView, title: string, parent = "main") =>
   evaluate<void>(
     view,

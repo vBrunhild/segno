@@ -1,4 +1,12 @@
-import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  Show,
+  Switch,
+} from "solid-js";
 import type { Conversation as ConversationSchema } from "../api.ts";
 import { now } from "./clock.ts";
 import type { Connection } from "./connection.ts";
@@ -111,7 +119,10 @@ const TurnView = (props: {
       </span>
     </summary>
     <div class="parts">
-      <For each={props.turn.parts}>{(part) => <PartView part={part} />}</For>
+      {/* By place: each load makes new objects, and a new element loses its scroll position. */}
+      <For each={props.turn.parts} keyed={false}>
+        {(part) => <PartView part={part()} />}
+      </For>
     </div>
   </details>
 );
@@ -125,8 +136,10 @@ export function ConversationView(props: {
 }) {
   const [conversation, setConversation] = createSignal<Conversation>();
   const [isMissing, setMissing] = createSignal(false);
-  // A string, so that the effect runs only after a change.
-  const version = () => `${props.row.turns.size} ${props.row.state}`;
+  // The row is new each second. Only a memo stops the effect while the text stays the same.
+  const version = createMemo(
+    () => `${props.row.turns.size} ${props.row.state}`,
+  );
 
   createEffect(version, () => {
     let isOld = false;
