@@ -25,6 +25,7 @@ import {
 } from "./timeline.ts";
 import { Waits } from "./waits.tsx";
 import { waterfallOf } from "./waterfall.ts";
+import { Widgets } from "./widgets.tsx";
 
 type ShownRun = typeof Run.Encoded;
 type Events = ReadonlyArray<typeof SavedRunEvent.Encoded>;
@@ -267,6 +268,7 @@ export function RunPage(props: {
               run={shown()}
               running={running()}
             />
+            <Widgets run={shown()} runs={props.runs} />
             <Show when={shown().status === "succeeded"}>
               <Json title="Result" value={shown().result} isOpen={true} />
             </Show>

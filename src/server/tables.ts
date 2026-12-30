@@ -231,6 +231,21 @@ const addModelPrices = Effect.gen(function* () {
   `;
 });
 
+const addWidgets = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`
+    CREATE TABLE widgets (
+      run_id uuid NOT NULL REFERENCES runs (id),
+      name text NOT NULL,
+      widget json NOT NULL,
+      shown integer NOT NULL,
+      first_shown_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+      PRIMARY KEY (run_id, name)
+    )
+  `;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
@@ -248,6 +263,7 @@ export const TablesLayer = Layer.effectDiscard(
       "0012_add_child_runs": addChildRuns,
       "0013_add_api_keys": addApiKeys,
       "0014_add_model_prices": addModelPrices,
+      "0015_add_widgets": addWidgets,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

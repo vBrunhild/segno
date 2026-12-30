@@ -173,7 +173,9 @@ export class Runs extends Context.Service<
           CASE WHEN runs.status = 'suspended'
             THEN (${selectNextTimer(sql, sql.literal("runs.id::text"))})
           END AS "wakesAt"`;
-        const columns = sql`${summaryColumns}, runs.input, runs.result, runs.failure`;
+        const columns = sql`${summaryColumns}, runs.input, runs.result, runs.failure,
+          (SELECT coalesce(json_agg(json_build_object('name', name, 'widget', widget) ORDER BY first_shown_at, name), '[]')
+            FROM widgets WHERE run_id = runs.id) AS widgets`;
 
         const findReceived = (requestId: RequestId) =>
           sql`

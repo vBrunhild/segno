@@ -64,6 +64,19 @@ export const formatClock = (time: number) => clock.format(time);
 
 export const formatExactClock = (time: number) => exactClock.format(time);
 
+const dateTime = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+export const formatDateTime = (time: number) => dateTime.format(time);
+
+const count = new Intl.NumberFormat("en-US");
+
+export const formatCount = (value: number) => count.format(value);
+
 export interface Wait {
   readonly text: string;
 
@@ -154,6 +167,7 @@ export function doingOf({ lastEvent }: ShownRun, now: number) {
 
 export const formatJson = (value: unknown) =>
   typeof value === "string" ? value : JSON.stringify(value, null, 2);
+
 /** JSON writes a text of many lines as one line, so such a text is shown as it is. */
 export function formatResult(value: unknown) {
   if (typeof value !== "object" || value === null || Array.isArray(value))

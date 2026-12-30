@@ -98,7 +98,13 @@ test("a submitted task becomes a queued run", () =>
       });
 
       expect(yield* client.runs.get({ params: { id: run.id } })).toEqual(run);
-      const { input: _, result: _1, failure: _2, ...summary } = run;
+      const {
+        input: _,
+        result: _1,
+        failure: _2,
+        widgets: _3,
+        ...summary
+      } = run;
       expect(yield* client.runs.list()).toEqual([summary]);
     }),
   ));

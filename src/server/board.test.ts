@@ -7,11 +7,13 @@ import {
   Redacted,
   References,
   Schedule,
+  Schema,
   type Scope,
 } from "effect";
 import { HttpClient, HttpServer } from "effect/http";
 import { SqlClient } from "effect/sql";
-import { CostLimit, RequestId, type RunId } from "../api.ts";
+import { CostLimit, RequestId, type RunId, Widget } from "../api.ts";
+import { ChildRun } from "../child-runs.ts";
 import { insertEvent } from "../run-events.ts";
 import {
   evaluate,
@@ -22,11 +24,14 @@ import {
 import { testBundle } from "../testing/bundles.ts";
 import { connect } from "../client.ts";
 import { startPostgres } from "../testing/postgres.ts";
+import { counts, dollars, progress, run as runLink, table } from "../widget.ts";
 import { apiLayer } from "./server.ts";
 
 setDefaultTimeout(60_000);
 
 const TOKEN = "a-token-for-the-tests";
+const encodeWidget = Schema.encodeSync(Widget);
+
 const HOSTILE = `<img src=x onerror="window.hacked=true">`;
 const FILES = {
   "/": "text/html; charset=utf-8",
@@ -317,6 +322,71 @@ test("a run that ends moves down and keeps the focus", () =>
           "[document.activeElement.hash, document.querySelector('nav a.name').textContent]",
         ),
       ).toEqual([`#/runs/${second.id}`, "First"]);
+    }),
+  ));
+
+test("the page of a run shows its widgets as text", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { run: parent, view } = yield* openRunningRun(url);
+      const child = yield* submit("Second");
+      yield* sql`UPDATE runs SET parent_id = ${parent.id} WHERE id = ${child.id}`;
+      yield* sql`
+        INSERT INTO child_runs (parent_id, name, workflow, input, again, run_id)
+        VALUES (${parent.id}, 'page 1', 'tests/Second', '{}', false, ${child.id})
+      `;
+
+      const show = (name: string, widget: Widget) => sql`
+        INSERT INTO widgets (run_id, name, widget, shown)
+        VALUES (${parent.id}, ${name}, ${JSON.stringify(encodeWidget(widget))}::text::json, 1)
+        ON CONFLICT (run_id, name) DO UPDATE SET widget = excluded.widget
+      `;
+
+      yield* show("pages", counts([{ label: "Merged", value: 1387 }]));
+      yield* show(
+        "budget",
+        progress({ label: "Today", value: 2.29, limit: 30, unit: "dollars" }),
+      );
+      yield* show(
+        "set aside",
+        table({
+          columns: ["Page", "Reason", "Cost"],
+          rows: [
+            [runLink(ChildRun.make("page 1")), HOSTILE, dollars(0.5)],
+            [runLink(ChildRun.make("not started")), "Slow", dollars(1)],
+          ],
+        }),
+      );
+      yield* waitForElements(view, ".widget", 3);
+      yield* waitForElements(view, ".widget a", 1);
+      yield* expectNoHtml(view);
+
+      expect(yield* textsOf(view, ".widget dl")).toEqual([
+        "Merged\n1,387",
+        "Today\n$2.29 of $30.00",
+      ]);
+      expect(yield* textsOf(view, ".widget td")).toEqual([
+        "page 1",
+        HOSTILE,
+        "$0.50",
+        "not started",
+        "Slow",
+        "$1.00",
+      ]);
+      expect(
+        yield* evaluate<ReadonlyArray<string>>(
+          view,
+          "[...document.querySelectorAll('.widget a')].map(({ hash }) => hash)",
+        ),
+      ).toEqual([`#/runs/${child.id}`]);
+
+      yield* evaluate(view, "document.querySelector('.widget a').focus()");
+      yield* show("pages", counts([{ label: "Merged", value: 1388 }]));
+      yield* waitForText(view, "1,388");
+      expect(yield* evaluate<string>(view, "document.activeElement.hash")).toBe(
+        `#/runs/${child.id}`,
+      );
     }),
   ));
 

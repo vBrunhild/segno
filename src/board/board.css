@@ -380,6 +380,7 @@ a {
 
 .now {
   padding: 14px 16px;
+  overflow-wrap: anywhere;
 }
 
 .activity .line {
@@ -422,6 +423,71 @@ a {
 
 summary {
   cursor: pointer;
+}
+
+/* The widgets of the workflow */
+
+.widgets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+
+.widget {
+  display: grid;
+  flex: 1 1 260px;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 16px 14px;
+}
+
+.widget.wide {
+  flex-basis: min(100%, 620px);
+}
+
+.widget h2::first-letter {
+  text-transform: uppercase;
+}
+
+.scroll {
+  max-height: 24em;
+  overflow: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 6px 16px 6px 0;
+  text-align: left;
+  vertical-align: top;
+}
+
+th:last-child,
+td:last-child {
+  padding-right: 0;
+}
+
+th {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+td {
+  min-width: 6em;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+th.number,
+td.number {
+  min-width: 0;
+  text-align: right;
 }
 
 /* The timeline */
@@ -595,6 +661,10 @@ form .bad:empty {
 }
 
 @media (max-width: 700px) {
+  .scroll {
+    max-height: none;
+  }
+
   .top {
     gap: 12px;
     padding: 0 14px;

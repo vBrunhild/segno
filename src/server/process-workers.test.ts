@@ -1493,6 +1493,53 @@ test(
 );
 
 test(
+  "a replay does not bring back the earlier content of a widget",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id } = yield* submit("ShowWidgets");
+        const pages = (value: number) => ({
+          name: "pages",
+          widget: {
+            _tag: "Counts",
+            items: [{ label: "Merged", value, needsAttention: false }],
+          },
+        });
+        const budget = {
+          name: "budget",
+          widget: {
+            _tag: "Progress",
+            label: "Today",
+            value: 2,
+            limit: 30,
+            unit: "dollars",
+          },
+        };
+
+        const suspended = yield* waitFor(id, "suspended");
+        expect<unknown>(suspended.widgets).toEqual([pages(2), budget]);
+
+        yield* approve(id);
+        yield* eventsOf(id).pipe(
+          Effect.repeat({
+            until: (events) =>
+              events.some(({ _tag }) => _tag === "StepStarted"),
+            schedule: Schedule.spaced("20 millis"),
+          }),
+          Effect.timeout("10 seconds"),
+        );
+        const replayed = yield* waitFor(id, "running");
+        expect<unknown>(replayed.widgets).toEqual([pages(2), budget]);
+
+        const run = yield* waitFor(id, ...ended);
+        expect(run.status).toBe("succeeded");
+        expect<unknown>(run.widgets).toEqual([pages(3), budget]);
+      }),
+    ),
+  20_000,
+);
+
+test(
   "a cancel ends the child runs before the finalizers of their parent",
   () =>
     withProcessWorkers(

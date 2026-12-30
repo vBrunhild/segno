@@ -230,6 +230,27 @@ const { run, outcome } = yield* waitForAnyRun({ name: "first", runs: [page] });
 - Each run has its own cost limit. The costs of the child runs do not count toward the limit of the parent.
 - A run must not wait for its own work or for the work of a run that started it. Both would wait without an end, until somebody cancels one.
 
+### Widgets
+
+A workflow can show its own data on the page of its run:
+
+```ts
+yield* showWidget(
+  "last merged",
+  Widget.table({
+    columns: ["Page", "Merged", "Cost"],
+    rows: [[Widget.run(page), Widget.time(endedAt), Widget.dollars(0.25)]],
+  }),
+);
+```
+
+- The kinds are `Widget.counts`, `Widget.progress` and `Widget.table`. A workflow sends data and never code for the page, so text of an agent in a widget stays text.
+- A widget with the same name replaces the earlier one. The page shows the widgets in the order in which the workflow first showed them, and keeps the last content after the run ended.
+- A replay does not bring back earlier content. A widget does not add a saved step. Do not call `showWidget` in a step.
+- The values must come from the input or from saved steps, as for all code of a workflow. Take the time from a step.
+- A table shows the first 100 rows and the number of the other rows. `Widget.run` links to a child run.
+- Widgets have no buttons.
+
 ## Agents
 
 An agent is a definition with typed output. Its tools are Effect tools, so the services that they need become requirements of the workflow.
@@ -665,6 +686,7 @@ The server has a web page for the owner. It shows what each run does and did.
 
 - The page asks the API again a short time after each answer. It does not use a stream, because the same request also continues after a lost connection or a restart of the server. Without an open page there are no requests.
 - The page of a run shows its steps, requests and tools as activities. If the worker crashes, starts again, or the run suspends or ends, no end arrives for a running activity. The page then shows it as interrupted, without a duration.
+- Below the current activity, the page shows the [widgets](#widgets) of the workflow.
 - The page shows the conversation of each agent. The API builds it from the saved steps, so a conversation is also there after the run ended. A part in an unknown format appears as JSON.
 - On the page of a run, the owner can approve, raise the cost limit and cancel. Each action needs a confirmation. It shows the workflow, the run, its status, its cost and its limit, and never text from an agent.
 - `segno board` opens the page signed in, so the owner never sees the token. The link has a code that works once, for one minute. The page exchanges the code for the token and removes the code from the address. The browser keeps the token in `localStorage`, and the page sends it as a bearer token. A cookie is not safe here, because browsers send it to all ports of `127.0.0.1`.

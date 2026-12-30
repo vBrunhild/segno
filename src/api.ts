@@ -215,8 +215,57 @@ export const RunSummary = Schema.Struct({
 });
 export type RunSummary = typeof RunSummary.Type;
 
+const WidgetText = Schema.String.check(Schema.isMaxLength(300));
+
+export const WidgetCell = Schema.TaggedUnion({
+  Text: { text: WidgetText },
+  Number: { value: Schema.Finite },
+  Dollars: { amount: Schema.Finite },
+  Time: { at: Schema.DateTimeUtcFromString },
+
+  /** A child run, with its name in this run. */
+  Run: { name: Schema.String },
+});
+export type WidgetCell = typeof WidgetCell.Type;
+
+/** What a workflow shows on the page of its run. It is data, because the board must stay safe. */
+export const Widget = Schema.TaggedUnion({
+  Counts: {
+    items: Schema.Array(
+      Schema.Struct({
+        label: WidgetText,
+        value: Schema.Finite,
+
+        /** True if a person must do something about it. */
+        needsAttention: Schema.Boolean,
+      }),
+    ).check(Schema.isMaxLength(12)),
+  },
+  Progress: {
+    label: WidgetText,
+    value: Schema.Finite,
+    limit: Schema.Finite.check(Schema.isGreaterThan(0)),
+    unit: Schema.Literals(["count", "dollars"]),
+  },
+  Table: {
+    columns: Schema.Array(WidgetText).check(Schema.isMaxLength(8)),
+    rows: Schema.Array(Schema.Array(WidgetCell)).check(Schema.isMaxLength(100)),
+
+    /** The number of rows that the workflow had but that are not in `rows`. */
+    hiddenRows: Schema.Int,
+  },
+});
+export type Widget = typeof Widget.Type;
+
+export const WidgetName = Schema.String.check(
+  Schema.isPattern(/^[\w .-]{1,60}$/),
+);
+
 export const Run = Schema.Struct({
   ...RunSummary.fields,
+
+  /** In the order in which the workflow first showed them. */
+  widgets: Schema.Array(Schema.Struct({ name: WidgetName, widget: Widget })),
   input: Schema.Json,
 
   /** What the workflow returned, if the run succeeded. */

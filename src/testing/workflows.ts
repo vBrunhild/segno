@@ -8,7 +8,9 @@ import { fakeReply, makeFakeModels } from "../agent/fake-models.ts";
 import { Models } from "../agent/models.ts";
 import { type ChildRun, startRun, waitForAnyRun } from "../child-runs.ts";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
+import { showWidget } from "../show-widget.ts";
 import { RunVms } from "../vm/run-vms.ts";
+import * as Widget from "../widget.ts";
 import {
   type DefinedWorkflow,
   defineWorkflow,
@@ -573,6 +575,37 @@ const Parent = defineWorkflow({
     }),
 });
 
+/** Shows widgets before and after a wait, which makes a replay. */
+const ShowWidgets = defineWorkflow({
+  name: "ShowWidgets",
+  description: "Shows widgets",
+  input: TestInput,
+  output: Schema.Void,
+  sameWork,
+  run: () =>
+    Effect.gen(function* () {
+      const showPages = (value: number) =>
+        showWidget("pages", Widget.counts([{ label: "Merged", value }]));
+
+      yield* showPages(1);
+      yield* showWidget(
+        "budget",
+        Widget.progress({
+          label: "Today",
+          value: 2,
+          limit: 30,
+          unit: "dollars",
+        }),
+      );
+      yield* showPages(2);
+      yield* waitForApproval("merge");
+
+      // Long enough for the test to see what the replay shows.
+      yield* step({ name: "wait", execute: Effect.sleep("1 second") });
+      yield* showPages(3);
+    }),
+});
+
 /** Starts a run that Segno refuses and one that works after the end of this run. */
 const Leave = defineWorkflow({
   name: "Leave",
@@ -657,4 +690,5 @@ export const workflows: ReadonlyArray<DefinedWorkflow> = [
   Fail,
   Parent,
   Leave,
+  ShowWidgets,
 ];

@@ -11,5 +11,7 @@ export {
 } from "./child-runs.ts";
 /** For a workflow that tests its steps without a paid model. */
 export { fakeReply, makeFakeModels } from "./agent/fake-models.ts";
+export { showWidget } from "./show-widget.ts";
 export { RunVms } from "./vm/run-vms.ts";
+export * as Widget from "./widget.ts";
 export { defineWorkflow, step, waitForApproval } from "./workflow.ts";
