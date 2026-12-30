@@ -11,6 +11,7 @@ import {
   formatJson,
   formatWorkflow,
   runDuration,
+  statusOf,
   titleOf,
   waitsOf,
 } from "./format.ts";
@@ -39,13 +40,7 @@ function Header(props: {
   readonly connection: Connection;
   readonly run: ShownRun;
   readonly parent: ListedRun | undefined;
-  readonly isCancelRequested: boolean;
 }) {
-  const status = () =>
-    props.run.endedAt === null && props.isCancelRequested
-      ? `${props.run.status}, cancel requested`
-      : props.run.status;
-
   return (
     <header>
       <a class="back" href="#/">
@@ -54,7 +49,7 @@ function Header(props: {
       <div class="title">
         <Dot run={props.run} />
         <h1>{titleOf(props.run)}</h1>
-        <span class="muted">{status()}</span>
+        <span class="muted">{statusOf(props.run)}</span>
       </div>
       <Actions connection={props.connection} run={props.run} />
       <p class="muted origin">
@@ -259,7 +254,6 @@ export function RunPage(props: {
               connection={props.connection}
               run={shown()}
               parent={props.runs.find(({ id }) => id === shown().parentId)}
-              isCancelRequested={timeline().isCancelRequested}
             />
             <Facts run={shown()} turns={timeline().turns} />
             <Failure run={shown()} />

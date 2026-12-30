@@ -22,6 +22,40 @@ export const showRun = Effect.fn("showRun")(function* (id: RunId) {
   yield* printRun(yield* client.runs.get({ params: { id } }));
 });
 
+export const pauseRun = Effect.fn("pauseRun")(function* (id: RunId) {
+  const { client } = yield* connectToServer;
+  yield* client.runs.pause({ params: { id } });
+
+  yield* Console.log(
+    `Segno will pause the run ${id} and its child runs. The current work ends first.`,
+  );
+});
+
+export const resumeRun = Effect.fn("resumeRun")(function* (id: RunId) {
+  const { client } = yield* connectToServer;
+  yield* client.runs.resume({ params: { id } });
+
+  yield* Console.log(`The run ${id} and its child runs continue`);
+});
+
+export const drainRun = Effect.fn("drainRun")(function* (id: RunId) {
+  const { client } = yield* connectToServer;
+  yield* client.runs.drain({ params: { id } });
+
+  yield* Console.log(
+    `The run ${id} starts no new work. It ends after its current work.`,
+  );
+});
+
+export const stopRun = Effect.fn("stopRun")(function* (id: RunId) {
+  const { client } = yield* connectToServer;
+  yield* client.runs.stop({ params: { id } });
+
+  yield* Console.log(
+    `Segno will stop the run ${id} now. It ends after its cleanup.`,
+  );
+});
+
 export const cancelRun = Effect.fn("cancelRun")(function* (id: RunId) {
   const { client } = yield* connectToServer;
   yield* client.runs.cancel({ params: { id } });

@@ -8,6 +8,7 @@ import {
   formatJson,
   formatWorkflow,
   runDuration,
+  statusOf,
   waitsOf,
 } from "../board/format.ts";
 
@@ -34,7 +35,7 @@ export const printRun = Effect.fn("printRun")(function* (value: Run) {
   const facts = [
     ["Run", run.id],
     ["Workflow", formatWorkflow(run)],
-    ["Status", run.status],
+    ["Status", statusOf(run)],
     ["Attempt", String(run.attempt)],
     ...(waits === "" ? [] : [["Waits for", waits]]),
     ["Cost", `${formatCost(run)} of ${formatDollars(run.costLimit)}`],
@@ -68,7 +69,7 @@ export const printRuns = Effect.fn("printRuns")(function* (
     ...runs.map((run) => [
       run.id,
       formatWorkflow(run),
-      run.status,
+      statusOf(run),
       formatCost(run),
       formatTime(run.createdAt),
       formatWaits(run),

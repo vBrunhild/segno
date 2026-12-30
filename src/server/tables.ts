@@ -246,6 +246,19 @@ const addWidgets = Effect.gen(function* () {
   `;
 });
 
+const addRunControls = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`
+    ALTER TABLE runs
+      ADD COLUMN is_paused boolean NOT NULL DEFAULT false,
+      ADD COLUMN can_drain boolean NOT NULL DEFAULT false,
+      ADD COLUMN drain_requested boolean NOT NULL DEFAULT false,
+      ADD COLUMN stop_requested boolean NOT NULL DEFAULT false,
+      ADD COLUMN stop_sent boolean NOT NULL DEFAULT false
+  `;
+});
+
 export const TablesLayer = Layer.effectDiscard(
   Migrator.make({})({
     loader: Migrator.fromRecord({
@@ -264,6 +277,7 @@ export const TablesLayer = Layer.effectDiscard(
       "0013_add_api_keys": addApiKeys,
       "0014_add_model_prices": addModelPrices,
       "0015_add_widgets": addWidgets,
+      "0016_add_run_controls": addRunControls,
     }),
   }),
 ).pipe(Layer.merge(engineTablesLayer));

@@ -1,8 +1,13 @@
-/** The buttons that change a run. Each one asks for a confirmation that shows only facts from Segno. */
+/** The buttons that change a run. A confirmation shows only facts from Segno. */
 import { createEffect, createSignal, For, onSettled, Show } from "solid-js";
 import type { Run } from "../api.ts";
 import type { Connection } from "./connection.ts";
-import { formatCost, formatDollars, formatWorkflow } from "./format.ts";
+import {
+  formatCost,
+  formatDollars,
+  formatWorkflow,
+  statusOf,
+} from "./format.ts";
 import type { Answer } from "./requests.ts";
 
 type ShownRun = typeof Run.Encoded;
@@ -11,13 +16,69 @@ interface Action {
   readonly key: string;
   readonly title: string;
   readonly path: string;
-  readonly explanation: string;
+  /** Null for an action that needs no confirmation, because a person can undo it. */
+  readonly explanation: string | null;
 
   /** Null for the other actions. */
   readonly approval: string | null;
 }
 
 const LIMIT = "limit";
+
+const pause: Action = {
+  key: "pause",
+  title: "Pause",
+  path: "pause",
+  explanation: null,
+  approval: null,
+};
+
+const resume: Action = {
+  key: "resume",
+  title: "Resume",
+  path: "resume",
+  explanation: null,
+  approval: null,
+};
+
+const drain: Action = {
+  key: "drain",
+  title: "Drain",
+  path: "drain",
+  explanation:
+    "The run finishes its current work, starts no new work and succeeds. You cannot undo this.",
+  approval: null,
+};
+
+const cancel: Action = {
+  key: "cancel",
+  title: "Cancel the run",
+  path: "cancel",
+  explanation:
+    "A running step ends first. You cannot continue a cancelled run.",
+  approval: null,
+};
+
+const stop: Action = {
+  key: "stop",
+  title: "Stop now",
+  path: "stop",
+  explanation:
+    "Segno interrupts the running step, and its result is lost. You cannot continue a stopped run.",
+  approval: null,
+};
+
+function controlsFor(run: ShownRun): ReadonlyArray<Action> {
+  if (run.endRequest === "stop") return [];
+  if (run.endRequest === "cancel") return [stop];
+
+  return [
+    run.isPaused ? resume : pause,
+    ...(run.drain === "possible" ? [drain] : []),
+    cancel,
+    stop,
+  ];
+}
 
 const actionsFor = (run: ShownRun): ReadonlyArray<Action> => [
   ...run.pendingApprovals.map((approval) => ({
@@ -34,14 +95,7 @@ const actionsFor = (run: ShownRun): ReadonlyArray<Action> => [
     explanation: "The run continues if it waits for a higher limit.",
     approval: null,
   },
-  {
-    key: "cancel",
-    title: "Cancel the run",
-    path: "cancel",
-    explanation:
-      "A running step ends first. You cannot continue a cancelled run.",
-    approval: null,
-  },
+  ...controlsFor(run),
 ];
 
 function problemOf({ _tag }: Answer<void>) {
@@ -54,7 +108,7 @@ function problemOf({ _tag }: Answer<void>) {
       return "The run does not ask for this";
 
     case "Conflict":
-      return "The run has ended";
+      return "The run has ended, or it ends now";
 
     case "NoConnection":
       return "The server did not confirm this. You can safely try again.";
@@ -150,7 +204,7 @@ function Confirmation(props: {
         <dl>
           <Fact name="Workflow" value={formatWorkflow(props.run)} />
           <Fact name="Run" value={props.run.id} />
-          <Fact name="Status" value={props.run.status} />
+          <Fact name="Status" value={statusOf(props.run)} />
           <Fact name="Cost" value={formatCost(props.run)} />
           <Fact name="Limit" value={formatDollars(props.run.costLimit)} />
           <Show when={props.action.approval}>
@@ -183,6 +237,21 @@ export function Actions(props: {
   readonly run: ShownRun;
 }) {
   const [opened, setOpened] = createSignal<Action | null>(null);
+  const [problem, setProblem] = createSignal("");
+
+  const start = async (action: Action) => {
+    setProblem("");
+    if (action.explanation !== null) {
+      setOpened(action);
+      return;
+    }
+
+    const answer = await props.connection.send(
+      `/runs/${props.run.id}/${action.path}`,
+      {},
+    );
+    setProblem(problemOf(answer));
+  };
 
   return (
     <>
@@ -193,13 +262,16 @@ export function Actions(props: {
               <button
                 type="button"
                 class={{ primary: action().approval !== null }}
-                onClick={() => setOpened(action())}
+                onClick={() => void start(action())}
               >
                 {action().title}
               </button>
             )}
           </For>
         </div>
+        <p class="bad" role="alert">
+          {problem()}
+        </p>
       </Show>
       <Show when={opened()}>
         {(action) => (

@@ -51,6 +51,7 @@ const withPrices = async <A, E>(
           Layer.provideMerge(PgClient.layer({ url: Redacted.make(url) })),
           Layer.provide(
             Layer.succeed(ProcessWorker, {
+              work: (effect) => effect,
               id: ProcessWorkerId.make("test"),
               stop: Effect.die(new Error("The worker stopped")),
             }),

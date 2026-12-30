@@ -124,7 +124,11 @@ A workflow has all permissions of your user. Start only code that you trust.
 | `segno deploy <name>` | Checks a workflow and makes it live |
 | `segno submit <name> <input>` | Starts a run of a live workflow |
 | `segno status [id]` | Shows one run, or the runs in progress and the last ended runs |
-| `segno cancel <id>` | Cancels a run |
+| `segno run pause <id>` | Finishes the current work, then starts nothing new |
+| `segno run resume <id>` | Continues a paused run |
+| `segno run drain <id>` | Lets the workflow finish its current work and end |
+| `segno run cancel <id>` | Ends a run after its current step |
+| `segno run stop <id>` | Ends a run and interrupts its current step |
 | `segno board` | Opens the live board |
 
 You approve runs and change cost limits on the live board.

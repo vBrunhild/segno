@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Effect, Layer, Schema } from "effect";
 import { Activity, Workflow, WorkflowEngine } from "effect/workflow";
 import type { RunEvents } from "./run-events.ts";
+import { ProcessWorker, ProcessWorkerId } from "./process-worker-service.ts";
 import { makeFakeRunEvents } from "./testing/run-events.ts";
 import { defineWorkflow, isApprovalName, step } from "./workflow.ts";
 
@@ -16,6 +17,12 @@ test.each([
   expect(isApprovalName(name)).toBe(isValid);
 });
 
+const fakeProcessWorker = Layer.succeed(ProcessWorker, {
+  id: ProcessWorkerId.make("worker-1"),
+  stop: Effect.die("The worker stopped"),
+  work: (effect) => effect,
+});
+
 const Run = Workflow.make("Run", {
   payload: { id: Schema.String },
   error: Schema.String,
@@ -25,7 +32,10 @@ const Run = Workflow.make("Run", {
 type Body = Effect.Effect<
   void,
   string,
-  RunEvents | WorkflowEngine.WorkflowEngine | WorkflowEngine.WorkflowInstance
+  | ProcessWorker
+  | RunEvents
+  | WorkflowEngine.WorkflowEngine
+  | WorkflowEngine.WorkflowInstance
 >;
 
 const run = (body: Body) =>
@@ -34,6 +44,7 @@ const run = (body: Body) =>
       Effect.provide(
         Run.toLayer(() => body).pipe(
           Layer.provide(makeFakeRunEvents().layer),
+          Layer.provide(fakeProcessWorker),
           Layer.provideMerge(WorkflowEngine.layerMemory),
         ),
       ),

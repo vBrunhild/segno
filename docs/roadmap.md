@@ -30,7 +30,7 @@ A typical workflow prepares a checkout, asks a worker agent, runs the checks and
 | Run events | The start and end of each step, agent turns, tool calls, cost, logs and errors, in one table. A client asks the API for the events after a number. |
 | Telemetry | Time, tokens, CPU, memory and disk of each step. See [Telemetry](#telemetry). |
 | Live board and history | Shows runs in progress, the current step or tool and its duration, turns, cost, past runs and their conversations. |
-| CLI | `serve`, `submit`, `status`, `cancel`. |
+| CLI | `serve`, `submit`, `status`, and `run` to pause, resume, drain, cancel or stop. |
 | Worker limit | Counts only runs that need a process now. |
 | Start a run from a workflow | A workflow starts runs and waits until one of them ends. Cancel stops the child runs first. |
 | Agent definitions and agent loop | Typed answers, a conversation that continues after a rework, and retries after a failure of the model API. |

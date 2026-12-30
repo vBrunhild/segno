@@ -118,6 +118,10 @@ export const RunEvent = Schema.TaggedUnion({
   ApprovalRequested: { approval: Schema.String },
   ApprovalGiven: { approval: Schema.String },
   CancelRequested: {},
+  StopRequested: {},
+  PauseRequested: {},
+  Resumed: {},
+  DrainRequested: {},
   CostLimitReached: { cost: Schema.Finite, costLimit: CostLimit },
   CostLimitChanged: { costLimit: CostLimit },
 
@@ -181,6 +185,15 @@ export const RunSummary = Schema.Struct({
   apiKeys: ApiKeyChoice,
   attempt: Schema.Int,
   status: RunStatus,
+
+  /** A paused run starts no new work. While its status is `running`, its current work ends first. */
+  isPaused: Schema.Boolean,
+
+  /** Drain: the run finishes its current work, starts no new work and succeeds. */
+  drain: Schema.Literals(["unsupported", "possible", "requested"]),
+
+  /** How a run in progress was told to end. A stop also interrupts the current work. */
+  endRequest: Schema.NullOr(Schema.Literals(["cancel", "stop"])),
 
   /** The approvals that a run in progress waits for, oldest first. */
   pendingApprovals: Schema.Array(Schema.String),
@@ -383,6 +396,15 @@ export class RunEnded extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("RunEnded", { id: RunId, status: RunStatus }, { httpApiStatus: 409 }) {}
 
+export class ControlNotPossible extends Schema.TaggedError<
+  ControlNotPossible,
+  { readonly brand: unique symbol }
+>()(
+  "ControlNotPossible",
+  { id: RunId, reason: Schema.Literals(["ending", "drain unsupported"]) },
+  { httpApiStatus: 409 },
+) {}
+
 /** The run did not ask for an approval with this name. */
 export class ApprovalNotFound extends Schema.TaggedError<
   ApprovalNotFound,
@@ -477,7 +499,25 @@ export class Api extends HttpApi.make("segno").add(
         payload: Schema.Struct({ costLimit: CostLimit }),
         error: [RunNotFound, RunEnded],
       }),
+      /** Also pauses the child runs in progress. */
+      HttpApiEndpoint.post("pause", "/:id/pause", {
+        params: { id: RunId },
+        error: [RunNotFound, RunEnded, ControlNotPossible],
+      }),
+      /** Also resumes the child runs. */
+      HttpApiEndpoint.post("resume", "/:id/resume", {
+        params: { id: RunId },
+        error: [RunNotFound, RunEnded],
+      }),
+      HttpApiEndpoint.post("drain", "/:id/drain", {
+        params: { id: RunId },
+        error: [RunNotFound, RunEnded, ControlNotPossible],
+      }),
       HttpApiEndpoint.post("cancel", "/:id/cancel", {
+        params: { id: RunId },
+        error: [RunNotFound, RunEnded],
+      }),
+      HttpApiEndpoint.post("stop", "/:id/stop", {
         params: { id: RunId },
         error: [RunNotFound, RunEnded],
       }),

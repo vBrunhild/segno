@@ -112,6 +112,7 @@ const environment = (
     unlimitedBudgetLayer,
     events.layer,
     Layer.succeed(ProcessWorker, {
+      work: (effect) => effect,
       id: ProcessWorkerId.make("worker-1"),
       stop: Effect.die("The worker stopped"),
     }),

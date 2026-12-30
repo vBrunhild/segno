@@ -13,6 +13,14 @@ export class ProcessWorker extends Context.Service<
 
     /** Ends the process. The server counts a crash and starts another worker for the run. */
     readonly stop: Effect.Effect<never>;
+
+    /**
+     * For work that must not start while the run is paused. A pause waits for the end of the work
+     * that already started. Never wait for a signal in it, because the pause would wait too.
+     */
+    readonly work: <A, E, R>(
+      effect: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
   }
 >()("segno/process-worker-service/ProcessWorker") {}
 

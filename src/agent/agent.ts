@@ -260,6 +260,7 @@ const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
   const models = yield* Models;
   const budget = yield* RunBudget;
   const events = yield* RunEvents;
+  const { work } = yield* ProcessWorker;
   yield* checkBudget({ step, agent, atCostLimit });
 
   return yield* Activity.make({
@@ -320,7 +321,7 @@ const sendRequest = Effect.fn("Agent.sendRequest")(function* (options: {
         return new ModelFailed({ agent, reason: message });
       }),
     ),
-  }).pipe(Effect.uninterruptible);
+  }).pipe(Effect.uninterruptible, work);
 });
 
 /** The agent can react to an expected failure. A defect is a bug and fails the run. */
@@ -340,6 +341,9 @@ const failureForAgent = (tool: Tool.Any | undefined, error: unknown) => {
 const findTool = ({ tools }: AgentTools, name: string) =>
   Object.hasOwn(tools, name) ? tools[name] : undefined;
 
+const inWork = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  ProcessWorker.use(({ work }) => work(effect));
+
 const hasAnnotation = (
   tool: Tool.Any | undefined,
   annotation: typeof Tool.Readonly,
@@ -351,6 +355,8 @@ const isReadonly = (tool: Tool.Any | undefined) =>
 const isSafeToRepeat = (tool: Tool.Any | undefined) =>
   isReadonly(tool) || hasAnnotation(tool, Tool.Idempotent);
 
+// The start and the call are one piece of work. A pause between them would look like a call that a
+// crash interrupted.
 const runTool = Effect.fn("Agent.runTool")(function* (
   turn: Turn,
   index: number,
@@ -400,7 +406,7 @@ const runTool = Effect.fn("Agent.runTool")(function* (
       return { isFailure, result: yield* withRestartNote(result) };
     }),
   }).pipe(Effect.uninterruptible);
-});
+}, inWork);
 
 /** Segno answers these calls itself, without a step. */
 const isForSegno = ({ name }: Prompt.ToolCallPart) =>

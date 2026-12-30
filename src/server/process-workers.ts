@@ -154,7 +154,7 @@ export const processWorkersLayer = (options: {
       ) {
         const [started] = yield* sql`
           UPDATE runs SET status = 'running'
-          WHERE id = ${runId} AND status IN ('queued', 'running', 'suspended')
+          WHERE id = ${runId} AND status IN ('queued', 'running', 'suspended') AND NOT is_paused
           RETURNING api_keys AS "apiKeys"
         `.pipe(Effect.flatMap((rows) => decodeStarted(rows)));
         if (started === undefined) return;
@@ -175,11 +175,46 @@ export const processWorkersLayer = (options: {
         yield* recordCrash(runId, exitCode);
       });
 
+      /** The next worker of the run applies the cancel, which is already sent. */
+      const killStoppedWorkers = Effect.gen(function* () {
+        const rows = yield* sql`
+          UPDATE runs SET stop_sent = true
+          WHERE stop_requested AND cancel_sent AND NOT stop_sent AND ended_at IS NULL
+          RETURNING id
+        `;
+
+        for (const { id } of yield* decodeIds(rows))
+          yield* FiberMap.remove(workers, id);
+      });
+
+      /** The worker of a paused run ended after its current work, or it crashed. */
+      const suspendPausedRuns = Effect.gen(function* () {
+        const rows = yield* sql`
+          SELECT id FROM runs WHERE is_paused AND status = 'running'
+        `;
+
+        for (const { id } of yield* decodeIds(rows)) {
+          if (yield* FiberMap.has(workers, id)) continue;
+
+          yield* Effect.gen(function* () {
+            const suspended = yield* sql`
+              UPDATE runs SET status = 'suspended'
+              WHERE id = ${id} AND is_paused AND status = 'running'
+              RETURNING id
+            `;
+            if (suspended.length > 0)
+              yield* insertEvent(id, { _tag: "Suspended" });
+          }).pipe(sql.withTransaction);
+        }
+      });
+
       const startProcessWorkers = Effect.gen(function* () {
         const rows = yield* sql`
           SELECT id FROM runs
-          WHERE status IN ('queued', 'running')
+          WHERE NOT is_paused AND (
+            status IN ('queued', 'running')
             OR (status = 'suspended' AND id::text IN (${selectRunsWithWork(sql)}))
+          )
           ORDER BY created_at, id
         `;
 
@@ -198,7 +233,9 @@ export const processWorkersLayer = (options: {
       });
 
       // Polling also finds a message that arrived while the last worker of the run was exiting.
-      yield* startProcessWorkers.pipe(
+      yield* killStoppedWorkers.pipe(
+        Effect.andThen(suspendPausedRuns),
+        Effect.andThen(startProcessWorkers),
         Effect.catchCause((cause) =>
           Effect.logError("Cannot look for runs that can continue", cause),
         ),

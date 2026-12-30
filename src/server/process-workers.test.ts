@@ -1091,6 +1091,182 @@ test(
   20_000,
 );
 
+const waitForLine = (log: string, line: string) =>
+  Effect.sync(() => readLog(log)).pipe(
+    Effect.repeat({
+      until: (lines) => lines.includes(line),
+      schedule: Schedule.spaced("20 millis"),
+    }),
+    Effect.timeout("10 seconds"),
+  );
+
+/** The log also has lines of the worker and of the engine. */
+const workOf = (log: string) =>
+  readLog(log).filter((line) => /^(ran|began|ended|cleaned)/.test(line));
+
+test(
+  "a pause lets the step end and starts no other one until the resume",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("TwoSteps");
+        yield* waitForLine(log, "ran first");
+
+        const client = yield* connect(TOKEN);
+        yield* client.runs.pause({ params: { id } });
+        expect(yield* waitFor(id, "suspended")).toMatchObject({
+          isPaused: true,
+        });
+        expect(workOf(log)).toEqual(["ran first", "ended first"]);
+
+        // Long enough for the server to start a worker.
+        yield* Effect.sleep("1 second");
+        expect(workOf(log)).toEqual(["ran first", "ended first"]);
+
+        yield* client.runs.resume({ params: { id } });
+        expect((yield* waitFor(id, ...ended)).status).toBe("succeeded");
+        expect(workOf(log)).toEqual([
+          "ran first",
+          "ended first",
+          "ran second",
+          "ended second",
+          "cleaned",
+        ]);
+
+        const tags = (yield* eventsOf(id)).map(({ _tag }) => _tag);
+        expect(tags.filter((tag) => !tag.startsWith("Step"))).toEqual([
+          "WorkerStarted",
+          "PauseRequested",
+          "Suspended",
+          "Resumed",
+          "WorkerStarted",
+          "Ended",
+        ]);
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "a pause also pauses the child runs, and an approval waits for the resume",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* deployApprove();
+        const { id } = yield* submit("Parent");
+        yield* waitForChildRuns(id, 3, "suspended");
+        yield* waitFor(id, "suspended");
+
+        const client = yield* connect(TOKEN);
+        yield* client.runs.pause({ params: { id } });
+
+        const children = (yield* client.runs.list()).filter(
+          ({ parentId }) => parentId === id,
+        );
+        expect(children.map(({ isPaused }) => isPaused)).toEqual([
+          true,
+          true,
+          true,
+        ]);
+
+        for (const child of children) yield* approve(child.id);
+        yield* Effect.sleep("1 second");
+        yield* waitForChildRuns(id, 3, "suspended");
+
+        yield* client.runs.resume({ params: { id } });
+        expect((yield* waitFor(id, ...ended)).status).toBe("succeeded");
+        expect(yield* sql`SELECT 1 FROM runs WHERE is_paused`).toEqual([]);
+      }),
+    ),
+  40_000,
+);
+
+test(
+  "a cancel ends a paused run",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("TwoSteps");
+        yield* waitForLine(log, "ran first");
+
+        const client = yield* connect(TOKEN);
+        yield* client.runs.pause({ params: { id } });
+        yield* waitFor(id, "suspended");
+        yield* client.runs.cancel({ params: { id } });
+
+        expect((yield* waitFor(id, ...ended)).status).toBe("cancelled");
+        expect(workOf(log)).toEqual(["ran first", "ended first", "cleaned"]);
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "a stop interrupts the step, does not repeat it and runs the finalizers",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("LongStep");
+        yield* waitForLine(log, "ran first");
+
+        const client = yield* connect(TOKEN);
+        yield* client.runs.stop({ params: { id } });
+
+        const run = yield* waitFor(id, ...ended).pipe(
+          Effect.timeout("15 seconds"),
+        );
+        expect(run.status).toBe("cancelled");
+        expect(workOf(log)).toEqual(["ran first", "cleaned"]);
+      }),
+    ),
+  30_000,
+);
+
+test(
+  "a drain ends the run after its current work",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("Drain");
+        yield* waitForLine(log, "began");
+
+        const client = yield* connect(TOKEN);
+        yield* client.runs.drain({ params: { id } });
+
+        const run = yield* waitFor(id, ...ended);
+        expect(run).toMatchObject({ status: "succeeded", drain: "requested" });
+        expect(workOf(log).at(-1)).toBe("ended");
+      }),
+    ),
+  20_000,
+);
+
+test(
+  "a run refuses a drain that its workflow does not support, and a pause while it ends",
+  () =>
+    withProcessWorkers(
+      Effect.gen(function* () {
+        const { id, log } = yield* submit("TwoSteps");
+        yield* waitForLine(log, "ran first");
+        const client = yield* connect(TOKEN);
+
+        expect(
+          yield* Effect.flip(client.runs.drain({ params: { id } })),
+        ).toMatchObject({
+          _tag: "ControlNotPossible",
+          reason: "drain unsupported",
+        });
+
+        yield* client.runs.cancel({ params: { id } });
+        expect(
+          yield* Effect.flip(client.runs.pause({ params: { id } })),
+        ).toMatchObject({ _tag: "ControlNotPossible", reason: "ending" });
+      }),
+    ),
+  20_000,
+);
+
 test(
   "an approval arrives after a failed write of the database",
   () =>

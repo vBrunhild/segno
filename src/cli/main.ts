@@ -7,7 +7,15 @@ import { ApiKeyChoice, KeyName, ModelProvider, RunId } from "../api.ts";
 import { checkWorkflow } from "./check-workflow.ts";
 import { toUserError } from "./errors.ts";
 import { openBoard } from "./board.ts";
-import { cancelRun, showRun, showRuns } from "./runs.ts";
+import {
+  cancelRun,
+  drainRun,
+  pauseRun,
+  resumeRun,
+  showRun,
+  showRuns,
+  stopRun,
+} from "./runs.ts";
 import { addKey, listKeys, removeKey } from "./keys.ts";
 import { serve } from "./serve.ts";
 import { settingsLayer } from "./settings.ts";
@@ -144,9 +152,34 @@ const status = Command.make(
   ),
 );
 
-const cancel = Command.make("cancel", { id: runId }, ({ id }) =>
-  cancelRun(id).pipe(Effect.mapError((error) => toUserError(error))),
-).pipe(Command.withDescription("Cancel a run"));
+const run = Command.make("run").pipe(
+  Command.withDescription("Control a run in progress"),
+  Command.withSubcommands([
+    Command.make("pause", { id: runId }, ({ id }) =>
+      pauseRun(id).pipe(Effect.mapError((error) => toUserError(error))),
+    ).pipe(
+      Command.withDescription(
+        "Finish the current model request or command, then start nothing new",
+      ),
+    ),
+    Command.make("resume", { id: runId }, ({ id }) =>
+      resumeRun(id).pipe(Effect.mapError((error) => toUserError(error))),
+    ).pipe(Command.withDescription("Continue a paused run")),
+    Command.make("drain", { id: runId }, ({ id }) =>
+      drainRun(id).pipe(Effect.mapError((error) => toUserError(error))),
+    ).pipe(
+      Command.withDescription(
+        "Finish the current work of the workflow and start no new work",
+      ),
+    ),
+    Command.make("cancel", { id: runId }, ({ id }) =>
+      cancelRun(id).pipe(Effect.mapError((error) => toUserError(error))),
+    ).pipe(Command.withDescription("End a run after its current step")),
+    Command.make("stop", { id: runId }, ({ id }) =>
+      stopRun(id).pipe(Effect.mapError((error) => toUserError(error))),
+    ).pipe(Command.withDescription("End a run and interrupt its current step")),
+  ]),
+);
 
 const board = Command.make("board", {}, () =>
   openBoard().pipe(Effect.mapError((error) => toUserError(error))),
@@ -164,7 +197,7 @@ const segno = Command.make("segno").pipe(
     submitCommand,
     board,
     status,
-    cancel,
+    run,
   ]),
 );
 

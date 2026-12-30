@@ -13,6 +13,7 @@ import {
 } from "effect/cluster";
 import { Digest } from "effect/crypto";
 import { type SqlClient, SqlError, type Statement } from "effect/sql";
+import { Workflow, WorkflowEngine } from "effect/workflow";
 import type { RunId } from "./api.ts";
 import { ProcessWorker, retryOrStop } from "./process-worker-service.ts";
 
@@ -91,6 +92,38 @@ export const processWorkerEngineLayer = (
   runId: RunId,
   storage: typeof messageStorageLayer,
 ) => engineLayer(runId, keepUnsavedReplies(storage), {});
+
+/**
+ * For a worker that starts after the cancel of its run. The engine can read the cancel only after
+ * it started a step, for example the step that a stop interrupted. A suspended run applies it.
+ */
+export const suspendAtNewStepLayer = Layer.effect(
+  WorkflowEngine.WorkflowEngine,
+  Effect.gen(function* () {
+    const engine = yield* WorkflowEngine.WorkflowEngine;
+
+    return WorkflowEngine.WorkflowEngine.of({
+      ...engine,
+      activityExecute: Effect.fnUntraced(function* (activity, attempt) {
+        const { interrupted } = yield* WorkflowEngine.WorkflowInstance;
+        // The cancel is applied, so this step belongs to the cleanup.
+        if (interrupted)
+          return yield* engine.activityExecute(activity, attempt);
+
+        // The engine executes only an activity without a saved result.
+        const suspending: typeof activity = Object.create(activity, {
+          executeEncoded: {
+            value: WorkflowEngine.WorkflowInstance.use((instance) =>
+              Workflow.suspend(instance),
+            ),
+          },
+        });
+
+        return yield* engine.activityExecute(suspending, attempt);
+      }),
+    });
+  }),
+);
 
 /** Saves messages for the run without working on it. */
 export const clientEngineLayer = (runId: RunId) =>

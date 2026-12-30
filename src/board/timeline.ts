@@ -49,7 +49,6 @@ export interface Timeline {
   readonly activities: ReadonlyArray<Activity>;
   readonly problems: ReadonlyArray<Problem>;
   readonly turns: number;
-  readonly isCancelRequested: boolean;
 
   readonly runningByKey: ReadonlyMap<string, number>;
   readonly turnKeys: ReadonlySet<string>;
@@ -60,7 +59,6 @@ export const emptyTimeline: Timeline = {
   activities: [],
   problems: [],
   turns: 0,
-  isCancelRequested: false,
   runningByKey: new Map(),
   turnKeys: new Set(),
 };
@@ -93,7 +91,6 @@ export function addEvents(
   const problems = [...timeline.problems];
   const runningByKey = new Map(timeline.runningByKey);
   const turnKeys = new Set(timeline.turnKeys);
-  let { isCancelRequested } = timeline;
 
   const interrupt = (key: string) => {
     const index = runningByKey.get(key);
@@ -212,8 +209,12 @@ export function addEvents(
         addProblem(`The run ${event.name} did not start: ${event.reason}`);
         break;
 
+      // The run itself has these.
       case "CancelRequested":
-        isCancelRequested = true;
+      case "StopRequested":
+      case "PauseRequested":
+      case "Resumed":
+      case "DrainRequested":
         break;
 
       case "ChildRunStarted":
@@ -230,7 +231,6 @@ export function addEvents(
     activities,
     problems,
     turns: turnKeys.size,
-    isCancelRequested,
     runningByKey,
     turnKeys,
   };

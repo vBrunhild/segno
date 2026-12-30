@@ -52,7 +52,11 @@ const RunsHandlers = HttpApiBuilder.group(
         runs.approve(params.id, payload.approval),
       setCostLimit: ({ params, payload }) =>
         runs.setCostLimit(params.id, payload.costLimit),
+      pause: ({ params }) => runs.pause(params.id),
+      resume: ({ params }) => runs.resume(params.id),
+      drain: ({ params }) => runs.drain(params.id),
       cancel: ({ params }) => runs.cancel(params.id),
+      stop: ({ params }) => runs.stop(params.id),
     });
   }),
 );

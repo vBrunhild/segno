@@ -1,5 +1,5 @@
 /** Workflows for the tests of the workers. They write what happens to the file `log`. */
-import { Effect, Schema } from "effect";
+import { type Duration, Effect, Schema } from "effect";
 import { type Prompt, Tool, Toolkit } from "effect/ai";
 import { DurableClock, Workflow } from "effect/workflow";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -7,6 +7,7 @@ import * as Agent from "../agent/agent.ts";
 import { fakeReply, makeFakeModels } from "../agent/fake-models.ts";
 import { Models } from "../agent/models.ts";
 import { type ChildRun, startRun, waitForAnyRun } from "../child-runs.ts";
+import { isDrainRequested } from "../drain.ts";
 import { ProcessWorker, ProcessWorkerId } from "../process-worker-service.ts";
 import { showWidget } from "../show-widget.ts";
 import { RunVms } from "../vm/run-vms.ts";
@@ -638,6 +639,59 @@ const Leave = defineWorkflow({
     }),
 });
 
+/** Two steps in sequence. The first one can be interrupted for a minute. */
+const twoSteps = (name: string, firstTakes: Duration.Input) =>
+  defineWorkflow({
+    name,
+    description: "Runs two steps",
+    input: TestInput,
+    output: Schema.Void,
+    sameWork,
+    run: ({ log }) =>
+      Effect.gen(function* () {
+        yield* Workflow.addFinalizer(() =>
+          Effect.sync(() => write(log, "cleaned")),
+        );
+
+        for (const name of ["first", "second"])
+          yield* step({
+            name,
+            execute: Effect.gen(function* () {
+              write(log, `ran ${name}`);
+              yield* Effect.sleep(name === "first" ? firstTakes : 0);
+              write(log, `ended ${name}`);
+            }),
+          });
+      }),
+  });
+
+const TwoSteps = twoSteps("TwoSteps", "1 second");
+const LongStep = twoSteps("LongStep", "1 minute");
+
+/** Works until a person asks it to drain. */
+const Drain = defineWorkflow({
+  name: "Drain",
+  description: "Works in rounds",
+  input: TestInput,
+  output: Schema.Void,
+  sameWork,
+  run: ({ log }) =>
+    Effect.gen(function* () {
+      for (let round = 1; ; round++) {
+        if (yield* isDrainRequested(String(round))) return;
+
+        yield* step({
+          name: `round ${round}`,
+          execute: Effect.gen(function* () {
+            write(log, "began");
+            yield* Effect.sleep("200 millis");
+            write(log, "ended");
+          }),
+        });
+      }
+    }),
+});
+
 const Fix = defineWorkflow({
   name: "Fix",
   description: "Fixes an issue",
@@ -691,4 +745,7 @@ export const workflows: ReadonlyArray<DefinedWorkflow> = [
   Parent,
   Leave,
   ShowWidgets,
+  TwoSteps,
+  LongStep,
+  Drain,
 ];

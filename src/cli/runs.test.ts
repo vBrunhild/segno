@@ -109,7 +109,7 @@ test("status of one run shows its result or its failure", async () => {
 test("cancel saves the request", async () => {
   const id = await insertRun({ name: "Waiting", status: "suspended" });
 
-  const { exitCode, stdout } = await segno("cancel", id);
+  const { exitCode, stdout } = await segno("run", "cancel", id);
 
   expect(exitCode).toBe(0);
   expect(stdout).toContain(id);
@@ -128,8 +128,8 @@ test("a command that cannot work gives the reason", async () => {
   });
 
   for (const [args, env, reasons] of [
-    [["cancel", ended], {}, [ended, '"succeeded"']],
-    [["cancel", unknown], {}, [`No run has the ID ${unknown}`]],
+    [["run", "cancel", ended], {}, [ended, '"succeeded"']],
+    [["run", "cancel", unknown], {}, [`No run has the ID ${unknown}`]],
     [["status", unknown], {}, [`No run has the ID ${unknown}`]],
     [
       ["status"],
@@ -153,7 +153,7 @@ test("a command that cannot work gives the reason", async () => {
 }, 20_000);
 
 test("an invalid ID shows the help", async () => {
-  const { exitCode, stdout, stderr } = await segno("cancel", "1");
+  const { exitCode, stdout, stderr } = await segno("run", "cancel", "1");
 
   expect(exitCode).toBe(1);
   expect(stdout + stderr).toContain("USAGE");

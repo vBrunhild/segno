@@ -826,7 +826,44 @@ test("the owner cancels from the page, also after a lost connection", () =>
 
       yield* clickButton(view, "Cancel the run", "dialog");
       yield* waitForNoDialog(view);
-      yield* waitForText(view, "running, cancel requested");
+      yield* waitForText(view, "cancelling");
+    }),
+  ));
+
+test("one click pauses a run, and one click resumes it", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { run, view } = yield* openRunningRun(url);
+
+      yield* clickButton(view, "Pause", ".actions");
+      yield* waitForText(view, "pausing");
+
+      yield* sql`UPDATE runs SET status = 'suspended' WHERE id = ${run.id}`;
+      yield* waitForText(view, "paused");
+
+      yield* clickButton(view, "Resume", ".actions");
+      yield* waitForText(view, "suspended");
+    }),
+  ));
+
+test("the owner drains and stops a run after a confirmation", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { run, view } = yield* openRunningRun(url);
+
+      yield* sql`UPDATE runs SET can_drain = true WHERE id = ${run.id}`;
+      yield* waitForText(view, "Drain");
+      yield* clickButton(view, "Drain", ".actions");
+      yield* clickButton(view, "Drain", "dialog");
+      yield* waitForNoDialog(view);
+      yield* waitForText(view, "draining");
+
+      yield* clickButton(view, "Stop now", ".actions");
+      yield* clickButton(view, "Stop now", "dialog");
+      yield* waitForNoDialog(view);
+      yield* waitForText(view, "stopping");
     }),
   ));
 

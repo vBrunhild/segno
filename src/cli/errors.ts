@@ -4,6 +4,7 @@ import type { HttpClientError, HttpServerError } from "effect/http";
 import type { Migrator, SqlError } from "effect/sql";
 import type {
   BundleFailed,
+  ControlNotPossible,
   InvalidInput,
   RunEnded,
   RunNotFound,
@@ -38,7 +39,8 @@ type ExpectedError =
   | NameNotUnique
   | InvalidInput
   | RunNotFound
-  | RunEnded;
+  | RunEnded
+  | ControlNotPossible;
 
 function unansweredMessage({
   request,
@@ -110,6 +112,11 @@ function messageOf(error: ExpectedError): string {
 
     case "RunEnded":
       return `The run ${error.id} already ended with the status "${error.status}"`;
+
+    case "ControlNotPossible":
+      return error.reason === "ending"
+        ? `The run ${error.id} is already ending`
+        : `The workflow of the run ${error.id} does not support drain`;
 
     case "PlatformError":
       return error.message;

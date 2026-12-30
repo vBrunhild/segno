@@ -6,6 +6,7 @@ import {
   formatClock,
   formatWorkflow,
   runDuration,
+  statusOf,
   titleOf,
   toneOf,
   waitsOf,
@@ -16,12 +17,15 @@ import { Waits } from "./waits.tsx";
 /** More ended child runs are behind a button. */
 const SHOWN_ENDED = 5;
 
+/** More important than what the run does or waits for. */
+const IN_TRANSITION = new Set(["stopping", "cancelling", "pausing", "paused"]);
+
 export const Dot = (props: { readonly run: ListedRun }) => (
   <span
     class={["dot", toneOf(props.run)]}
     role="img"
-    aria-label={props.run.status}
-    title={props.run.status}
+    aria-label={statusOf(props.run)}
+    title={statusOf(props.run)}
   />
 );
 
@@ -35,6 +39,9 @@ const RunDetail = (props: { readonly run: ListedRun }) => (
   <Switch
     fallback={`${formatClock(Date.parse(props.run.createdAt))} · ${runDuration(props.run, now())}`}
   >
+    <Match when={IN_TRANSITION.has(statusOf(props.run))}>
+      {statusOf(props.run)}
+    </Match>
     <Match
       when={props.run.status === "running" && toneOf(props.run) === "working"}
     >
@@ -43,7 +50,7 @@ const RunDetail = (props: { readonly run: ListedRun }) => (
     <Match when={waitsOf(props.run).length > 0}>
       <Waits waits={waitsOf(props.run)} />
     </Match>
-    <Match when={props.run.endedAt === null}>{props.run.status}</Match>
+    <Match when={props.run.endedAt === null}>{statusOf(props.run)}</Match>
     <Match when={props.run.status === "failed"}>
       <span class="bad">Failed after {runDuration(props.run, now())}</span>
     </Match>

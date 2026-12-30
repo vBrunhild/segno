@@ -73,6 +73,7 @@ const vmsLayer = (
   RunVms.layer(run, settings).pipe(
     Layer.provide(
       Layer.succeed(ProcessWorker, {
+        work: (effect) => effect,
         id: ProcessWorkerId.make("worker-1"),
         stop,
       }),

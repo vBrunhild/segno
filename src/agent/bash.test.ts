@@ -76,6 +76,7 @@ const work = (
           unlimitedBudgetLayer,
           makeFakeRunEvents().layer,
           Layer.succeed(ProcessWorker, {
+            work: (effect) => effect,
             id: ProcessWorkerId.make("worker-1"),
             stop,
           }),

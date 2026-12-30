@@ -1,11 +1,12 @@
 /** Saves tasks and runs, and decides if a task starts a new run. */
 import type { BunServices } from "@effect/platform-bun";
 import { Context, Effect, Layer, Schema } from "effect";
-import { SqlClient, type Statement } from "effect/sql";
+import { SqlClient, type SqlError, type Statement } from "effect/sql";
 import {
   ApprovalNotFound,
   type ApiKeyChoice,
   type BundleFailed,
+  ControlNotPossible,
   type Conversation,
   type CostLimit,
   type InvalidInput,
@@ -124,6 +125,22 @@ export class Runs extends Context.Service<
       costLimit: CostLimit,
     ): Effect.Effect<void, RunNotFound | RunEnded>;
 
+    /** Also pauses the child runs in progress. Each run finishes its current work first. */
+    pause(
+      id: RunId,
+    ): Effect.Effect<void, RunNotFound | RunEnded | ControlNotPossible>;
+
+    /** Also resumes the child runs. */
+    resume(id: RunId): Effect.Effect<void, RunNotFound | RunEnded>;
+
+    /** Asks the workflow to finish its current work and to start no new work. */
+    drain(
+      id: RunId,
+    ): Effect.Effect<void, RunNotFound | RunEnded | ControlNotPossible>;
+
+    /** Like `cancel`, but interrupts the current work, also of the child runs. */
+    stop(id: RunId): Effect.Effect<void, RunNotFound | RunEnded>;
+
     /** Returns when the request is saved. The relay then sends it, first to the child runs. */
     cancel(id: RunId): Effect.Effect<void, RunNotFound | RunEnded>;
   }
@@ -154,6 +171,9 @@ export class Runs extends Context.Service<
           (SELECT name FROM child_runs WHERE parent_id = runs.parent_id AND run_id = runs.id LIMIT 1) AS name,
           runs.workflow, runs.work_key IS NULL AS "isTrial", runs.api_keys AS "apiKeys", runs.attempt, runs.status, runs.created_at AS "createdAt", runs.ended_at AS "endedAt",
           runs.cost_limit AS "costLimit",
+          runs.is_paused AS "isPaused",
+          CASE WHEN runs.drain_requested THEN 'requested' WHEN runs.can_drain THEN 'possible' ELSE 'unsupported' END AS drain,
+          CASE WHEN runs.ended_at IS NOT NULL THEN NULL WHEN runs.stop_requested THEN 'stop' WHEN runs.cancel_requested THEN 'cancel' END AS "endRequest",
           (SELECT coalesce(json_agg(name ORDER BY requested_at, name), '[]') FROM approvals
             WHERE run_id = runs.id AND given_at IS NULL AND runs.ended_at IS NULL) AS "pendingApprovals",
           (SELECT coalesce(json_agg(json_build_object('name', child.name, 'id', child.run_id) ORDER BY child.requested_at, child.name), '[]')
@@ -217,8 +237,10 @@ export class Runs extends Context.Service<
           const [run] = reuse
             ? [latest]
             : yield* sql`
-                INSERT INTO runs (workflow, version, work_key, attempt, status, input, cost_limit, parent_id, api_keys)
-                VALUES (${name}, ${version}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json, ${costLimit ?? defaultCostLimit}, ${parentId}, ${JSON.stringify(task.apiKeys ?? {})}::text::jsonb)
+                INSERT INTO runs (workflow, version, work_key, attempt, status, input, cost_limit, parent_id, api_keys, is_paused)
+                VALUES (${name}, ${version}, ${workKey}, ${(latest?.attempt ?? 0) + 1}, 'queued', ${input}::text::json, ${costLimit ?? defaultCostLimit}, ${parentId}, ${JSON.stringify(task.apiKeys ?? {})}::text::jsonb,
+                  -- The lock orders this with a pause of the parent, so the pause never misses this run.
+                  coalesce((SELECT is_paused FROM runs WHERE id = ${parentId} FOR SHARE), false))
                 RETURNING ${columns}
               `.pipe(decodeRuns);
 
@@ -263,6 +285,49 @@ export class Runs extends Context.Service<
           Effect.catchTag("SqlError", (error) => Effect.die(error)),
           Effect.provideService(SqlClient.SqlClient, sql),
         );
+
+        /** Changes a run and then its child runs in progress. */
+        const recordTree = Effect.fn("Runs.recordTree")(
+          function* (
+            id: RunId,
+            record: (
+              run: Run,
+            ) => Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient>,
+          ) {
+            yield* sql`SELECT 1 FROM runs WHERE id = ${id} FOR NO KEY UPDATE`;
+            yield* record(yield* getActive(id));
+
+            const parents = [id];
+            for (const parent of parents) {
+              const children = yield* sql`
+              SELECT ${columns} FROM runs
+              WHERE parent_id = ${parent} AND ended_at IS NULL
+              ORDER BY created_at, id
+              FOR NO KEY UPDATE
+            `.pipe(decodeRuns, Effect.orDie);
+
+              for (const child of children) {
+                yield* record(child);
+                parents.push(child.id);
+              }
+            }
+          },
+          sql.withTransaction,
+          Effect.catchTag("SqlError", (error) => Effect.die(error)),
+          Effect.provideService(SqlClient.SqlClient, sql),
+        );
+
+        const setPaused = Effect.fnUntraced(function* (
+          run: Run,
+          isPaused: boolean,
+        ) {
+          if (run.isPaused === isPaused || run.endRequest !== null) return;
+
+          yield* sql`UPDATE runs SET is_paused = ${isPaused} WHERE id = ${run.id}`;
+          yield* insertEvent(run.id, {
+            _tag: isPaused ? "PauseRequested" : "Resumed",
+          });
+        });
 
         const submit = Effect.fn("Runs.submit")(function* (
           submission: Submission,
@@ -399,13 +464,59 @@ export class Runs extends Context.Service<
             },
           ),
 
+          pause: Effect.fn("Runs.pause")(function* (id) {
+            const { endRequest } = yield* getActive(id);
+            if (endRequest !== null)
+              return yield* new ControlNotPossible({ id, reason: "ending" });
+
+            yield* recordTree(id, (run) => setPaused(run, true));
+          }),
+
+          resume: Effect.fn("Runs.resume")((id) =>
+            recordTree(id, (run) => setPaused(run, false)),
+          ),
+
+          drain: Effect.fn("Runs.drain")(function* (id) {
+            const { drain, endRequest } = yield* getActive(id);
+            if (endRequest !== null)
+              return yield* new ControlNotPossible({ id, reason: "ending" });
+            if (drain === "unsupported")
+              return yield* new ControlNotPossible({
+                id,
+                reason: "drain unsupported",
+              });
+            if (drain === "requested") return;
+
+            yield* recordActive(
+              id,
+              { _tag: "DrainRequested" },
+              sql`drain_requested = true`,
+            );
+          }),
+
+          stop: Effect.fn("Runs.stop")((id) =>
+            recordTree(
+              id,
+              Effect.fnUntraced(function* (run) {
+                if (run.endRequest === "stop") return;
+
+                yield* sql`
+                    UPDATE runs SET stop_requested = true, cancel_requested = true, is_paused = false
+                    WHERE id = ${run.id}
+                  `;
+                yield* insertEvent(run.id, { _tag: "StopRequested" });
+              }),
+            ),
+          ),
+
           cancel: Effect.fn("Runs.cancel")(function* (id) {
             // The engine ignores a cancel for a run that it has not started. The worker reads this
             // after the start, so it or the message of the relay always arrives.
             yield* recordActive(
               id,
               { _tag: "CancelRequested" },
-              sql`cancel_requested = true`,
+              // A paused run could not do its cleanup.
+              sql`cancel_requested = true, is_paused = false`,
             );
           }),
         });

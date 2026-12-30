@@ -12,7 +12,9 @@ import {
   messageStorageLayer,
   selectRunsWithWork,
   processWorkerEngineLayer,
+  suspendAtNewStepLayer,
 } from "./engine.ts";
+import { makePauseGate } from "./pause.ts";
 import { ProcessWorker, ProcessWorkerId } from "./process-worker-service.ts";
 import { insertEvent, logEventsLayer, RunEvents } from "./run-events.ts";
 import { RunVms } from "./vm/run-vms.ts";
@@ -58,6 +60,28 @@ const holdLock = Effect.fn("holdLock")(function* (runId: RunId) {
     ),
     Effect.forkScoped,
   );
+});
+
+const decodePaused = Schema.decodeUnknownEffect(
+  Schema.Tuple([Schema.Struct({ isPaused: Schema.Boolean })]),
+);
+
+/** Returns when the run is paused and its current work ended. */
+const untilPaused = Effect.fn("untilPaused")(function* (
+  runId: RunId,
+  gate: ReturnType<typeof makePauseGate>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+
+  for (;;) {
+    const rows =
+      yield* sql`SELECT is_paused AS "isPaused" FROM runs WHERE id = ${runId}`;
+    const [{ isPaused }] = yield* decodePaused(rows);
+    yield* gate.setPaused(isPaused);
+    if (yield* gate.isIdle) return;
+
+    yield* Effect.sleep("200 millis");
+  }
 });
 
 const untilNoWork = Effect.fn("untilNoWork")(function* (runId: RunId) {
@@ -112,6 +136,7 @@ const saveOutcome = Effect.fn("saveOutcome")(function* (
 const StoredRun = Schema.Struct({
   workflow: Schema.String,
   input: Schema.Json,
+  isCancelSent: Schema.Boolean,
 });
 
 export function runProcessWorker(
@@ -128,15 +153,29 @@ export function runProcessWorker(
     storage = messageStorageLayer,
     models = modelsLayer(),
   } = options;
+  const gate = makePauseGate();
   const worker = {
     id: ProcessWorkerId.make(crypto.randomUUID()),
     stop: exit(1),
+    work: gate.work,
   };
 
   const work = Effect.fn("work")(function* (runId: RunId, vms: VmSettings) {
     const sql = yield* SqlClient.SqlClient;
     yield* holdLock(runId);
     yield* insertEvent(runId, { _tag: "WorkerStarted" });
+
+    // The server marks the run as suspended. A resume replays it, as after a wait.
+    yield* untilPaused(runId, gate).pipe(
+      Effect.andThen(exit(0)),
+      Effect.catch((error) =>
+        Effect.logError("Could not read whether the run is paused", error).pipe(
+          Effect.andThen(exit(1)),
+        ),
+      ),
+      Effect.forkScoped,
+    );
+
     if (builtWith !== Bun.version)
       yield* insertEvent(runId, {
         _tag: "LogWritten",
@@ -146,10 +185,11 @@ export function runProcessWorker(
       });
 
     const [row] =
-      yield* sql`SELECT workflow, input FROM runs WHERE id = ${runId}`;
+      yield* sql`SELECT workflow, input, cancel_sent AS "isCancelSent" FROM runs WHERE id = ${runId}`;
     const run = yield* Schema.decodeUnknownEffect(StoredRun)(row);
 
     const workflow = definedWorkflow.runnable(run.workflow);
+    const engineLayer = processWorkerEngineLayer(runId, storage);
 
     const outcome = yield* Effect.gen(function* () {
       yield* workflow.start(runId, run.input);
@@ -162,7 +202,11 @@ export function runProcessWorker(
       Effect.provide(
         workflow.layer.pipe(
           Layer.provide(logEventsLayer),
-          Layer.provideMerge(processWorkerEngineLayer(runId, storage)),
+          Layer.provideMerge(
+            run.isCancelSent
+              ? Layer.provideMerge(suspendAtNewStepLayer, engineLayer)
+              : engineLayer,
+          ),
           Layer.provide(RunVms.layer(runId, vms)),
           Layer.provide(RunBudget.layer(runId)),
           Layer.provide(RunEvents.layer(runId)),

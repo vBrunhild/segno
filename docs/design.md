@@ -210,6 +210,29 @@ A worker stays alive while an agent works, so that run counts toward the limit. 
 
 Runs can use the same repository, because each run has its own checkout. Their changes can still conflict at merge.
 
+### Control of a run
+
+The board and `segno run` have the same controls:
+
+| Control | Current work | Then |
+| --- | --- | --- |
+| Pause | Ends first | The run has no worker, and its VM is stopped. Resume continues it |
+| Drain | Ends first, also the child runs | The workflow starts no new work and succeeds |
+| Cancel | The current step ends first | The finalizers run, and the run is cancelled |
+| Stop | Is interrupted, and its result is lost | The finalizers run, and the run is cancelled |
+
+- The work that a pause waits for is one step, one request to a model or one tool call. A tool call in progress is therefore never cut in two.
+- Pause, resume, cancel and stop also apply to the child runs. A child run that starts under a paused parent is paused too.
+- A pause survives a restart of the server. Approvals and answers of child runs still arrive, and the run uses them after the resume.
+- A cancel or a stop also ends a paused run.
+- Only a workflow that asks for it supports drain. It calls `isDrainRequested` with a new name in each round, and each answer is a saved step:
+
+  ```ts
+  if (yield* isDrainRequested(`round ${round}`)) return result;
+  ```
+
+- A run with a bundle from before these controls does not see a pause while it works. It is paused when it next waits. After a stop, its next worker can run the interrupted step again before it ends.
+
 ### Child runs
 
 A workflow can start runs of other live workflows and wait for them:
@@ -602,7 +625,11 @@ The server has an HTTP API with JSON, built with `effect/http-api`. The CLI uses
 | `segno submit <name> <input>` | Starts a run of a live workflow. With `--again`, it also repeats work that is done. `--key <provider>=<name>` chooses an API key, also for `segno try` |
 | `segno board` | Opens the live board in the browser |
 | `segno status [id]` | Shows one run, or the runs in progress and the last ended runs |
-| `segno cancel <id>` | Cancels a run |
+| `segno run pause <id>` | Finishes the current work, then starts nothing new |
+| `segno run resume <id>` | Continues a paused run |
+| `segno run drain <id>` | Lets the workflow finish its current work and end |
+| `segno run cancel <id>` | Ends a run after its current step |
+| `segno run stop <id>` | Ends a run and interrupts its current step |
 
 `segno deploy` refuses a workflow with type errors. `segno try` does not check types, so that an author can test early. There is no command to approve a run or to change its cost limit, because the owner does this on the live board.
 
@@ -634,13 +661,13 @@ Each message has an ID, and the receiver ignores an ID that it already handled. 
 
 A bundle contains the code of its worker, so an old bundle must work with a new server. These parts are the contract between them:
 
-- **Columns of `runs`:** `id`, `workflow`, `input`, `status`, `result`, `failure`, `ended_at`, `cancel_requested`, `cost_limit`, `event_count` and `parent_id`.
+- **Columns of `runs`:** `id`, `workflow`, `input`, `status`, `result`, `failure`, `ended_at`, `cancel_requested`, `cost_limit`, `event_count`, `parent_id`, `is_paused`, `can_drain` and `drain_requested`.
 - **Other tables:** `approvals`, `run_events`, `model_requests`, `cost_limit_checks`, `virtual_machines`, `child_runs`, `child_run_waits`, `runs_v1_messages` and `runs_v1_replies`.
 - **Lock:** the advisory lock `segno/run/<id>`.
 - **Signals:** `approval/<name>`, `cost-limit/<check>` and `child-run/<check>`.
 - **Environment variables:** `SEGNO_RUN_ID`, `SEGNO_DATABASE_URL`, `SEGNO_VMD_SOCKET`, `SEGNO_ANTHROPIC_API_KEY`, `SEGNO_RADIUS_API_KEY`, `PATH` and `HOME`.
 - **Modes, the first argument of the program:** `describe`, `work-key` and `run`. The first two write their answer as JSON on the last line of stdout. `work-key` reads the input as JSON from stdin.
-- **Exit codes of `run`:** 0 if the run ended or waits, 3 if another worker has the run. Each other code is a crash.
+- **Exit codes of `run`:** 0 if the run ended, waits or is paused, 3 if another worker has the run. Each other code is a crash.
 
 A change can only add to the contract. A new column needs a default value, because an old bundle does not write it. A new variable or a new mode must be optional. Never remove, rename or change the meaning of a part that a saved bundle uses.
 
@@ -688,7 +715,7 @@ The server has a web page for the owner. It shows what each run does and did.
 - The page of a run shows its steps, requests and tools as activities. If the worker crashes, starts again, or the run suspends or ends, no end arrives for a running activity. The page then shows it as interrupted, without a duration.
 - Below the current activity, the page shows the [widgets](#widgets) of the workflow.
 - The page shows the conversation of each agent. The API builds it from the saved steps, so a conversation is also there after the run ended. A part in an unknown format appears as JSON.
-- On the page of a run, the owner can approve, raise the cost limit and cancel. Each action needs a confirmation. It shows the workflow, the run, its status, its cost and its limit, and never text from an agent.
+- On the page of a run, the owner can approve, raise the cost limit and use the [controls](#control-of-a-run). Pause and resume need no confirmation, because the owner can undo them. Each other action needs one. It shows the workflow, the run, its status, its cost and its limit, and never text from an agent.
 - `segno board` opens the page signed in, so the owner never sees the token. The link has a code that works once, for one minute. The page exchanges the code for the token and removes the code from the address. The browser keeps the token in `localStorage`, and the page sends it as a bearer token. A cookie is not safe here, because browsers send it to all ports of `127.0.0.1`.
 - All text from the API enters the page as text and never as HTML. The page has no links from this text. The content security policy of the page allows only its own files and requires trusted types. Its one policy, `solid`, is for the templates that the compiler of Solid writes.
 - The left side lists the runs, each child run below its parent. The right side shows one run: what it does now, and a timeline with one row for each step and each question to an agent. A row opens the conversation.

@@ -115,6 +115,8 @@ export type Tone =
 
 /** Attention: the run continues only if the owner does something. */
 export function toneOf(run: ShownRun): Tone {
+  if (statusOf(run) === "paused") return "waiting";
+
   if (
     run.endedAt === null &&
     (run.pendingApprovals.length > 0 || isAtLimit(run))
@@ -134,6 +136,17 @@ export function toneOf(run: ShownRun): Tone {
     case "cancelled":
       return run.status;
   }
+}
+
+/** The status, or what a person asked the run to do. */
+export function statusOf(run: ShownRun) {
+  if (run.endedAt !== null) return run.status;
+  if (run.endRequest === "stop") return "stopping";
+  if (run.endRequest === "cancel") return "cancelling";
+  if (run.isPaused) return run.status === "running" ? "pausing" : "paused";
+  if (run.drain === "requested") return "draining";
+
+  return run.status;
 }
 
 /** What a running run does now, from its last event. */

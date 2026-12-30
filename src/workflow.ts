@@ -21,7 +21,7 @@ import type { Models } from "./agent/models.ts";
 import type { RunBudget } from "./agent/run-budget.ts";
 import { CostLimit, InvalidInput, RunId } from "./api.ts";
 import { shardGroupOfRun } from "./engine.ts";
-import { type ProcessWorker, retryOrStop } from "./process-worker-service.ts";
+import { ProcessWorker, retryOrStop } from "./process-worker-service.ts";
 import { insertEvent, RunEvents } from "./run-events.ts";
 import { claimName } from "./used-names.ts";
 import type { RunVms } from "./vm/run-vms.ts";
@@ -81,6 +81,7 @@ export const step = Effect.fn("step")(function* <
   const events = yield* RunEvents;
   const attempt = yield* Activity.CurrentAttempt;
   yield* claimName(`step "${name}" (attempt ${attempt})`);
+  const { work } = yield* ProcessWorker;
 
   return yield* Activity.make({
     name,
@@ -97,7 +98,7 @@ export const step = Effect.fn("step")(function* <
         }),
       ),
     ),
-  }).pipe(Effect.uninterruptible);
+  }).pipe(Effect.uninterruptible, work);
 });
 
 export type RunOutcome =
