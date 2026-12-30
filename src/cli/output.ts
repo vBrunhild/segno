@@ -8,8 +8,8 @@ import {
   formatDuration,
   formatJson,
   formatTime,
-  formatWaits,
   formatWorkflow,
+  waitsOf,
 } from "../board/format.ts";
 
 /** An agent can write escape sequences, and they could change what the terminal shows. */
@@ -21,6 +21,11 @@ const print = (text: string) => Console.log(withoutControlCharacters(text));
 const encodeRun = Schema.encodeEffect(Run);
 const encodeRuns = Schema.encodeEffect(Schema.Array(RunSummary));
 
+const formatWaits = (run: typeof RunSummary.Encoded) =>
+  waitsOf(run)
+    .map(({ text }) => text)
+    .join(", ");
+
 export const printRun = Effect.fn("printRun")(function* (value: Run) {
   const run = yield* encodeRun(value).pipe(Effect.orDie);
   const waits = formatWaits(run);
@@ -30,7 +35,7 @@ export const printRun = Effect.fn("printRun")(function* (value: Run) {
     ["Workflow", formatWorkflow(run)],
     ["Status", run.status],
     ["Attempt", String(run.attempt)],
-    ...(waits === "" ? [] : [["Waits for", waits.replaceAll("\n", ", ")]]),
+    ...(waits === "" ? [] : [["Waits for", waits]]),
     ["Cost", `${formatCost(run)} of ${formatDollars(run.costLimit)}`],
     ["API keys", formatApiKeys(run) || "default"],
     ["Started", formatTime(run.createdAt)],
@@ -65,7 +70,7 @@ export const printRuns = Effect.fn("printRuns")(function* (
       run.status,
       formatCost(run),
       formatTime(run.createdAt),
-      formatWaits(run).replaceAll("\n", ", "),
+      formatWaits(run),
     ]),
   ];
   const widthOf = (column: number) =>

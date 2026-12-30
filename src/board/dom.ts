@@ -71,8 +71,17 @@ export function makeFacts() {
   const list = element("dl");
   const values = new Map<string, HTMLElement>();
 
+  const add = (name: string, content: Node | string) => {
+    const value = element("dd", content);
+    values.set(name, value);
+    list.append(element("dt", name), value);
+  };
+
   return {
     element: list,
+
+    /** For content that changes itself. */
+    add,
     set: (name: string, text: string) => {
       const known = values.get(name);
       if (known !== undefined) {
@@ -80,9 +89,7 @@ export function makeFacts() {
         return;
       }
 
-      const value = element("dd", text);
-      values.set(name, value);
-      list.append(element("dt", name), value);
+      add(name, text);
     },
   };
 }

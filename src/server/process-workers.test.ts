@@ -1459,8 +1459,11 @@ test(
         const parent = yield* waitFor(id, "suspended");
         expect(parent).toMatchObject({
           parentId: null,
-          waitsForChildRun: true,
         });
+        const awaited = parent.awaitedRuns.map((run) => run.id);
+        expect(new Set(awaited)).toEqual(
+          new Set(children.map((child) => child.id)),
+        );
         yield* Effect.sleep("1 second");
         expect(count(readLog(log), "worker")).toBe(1);
 

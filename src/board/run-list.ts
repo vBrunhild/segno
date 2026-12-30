@@ -5,10 +5,11 @@ import {
   formatDollars,
   formatDuration,
   formatTime,
-  formatWaits,
   formatWorkflow,
+  waitsOf,
 } from "./format.ts";
 import type { Page } from "./main.ts";
+import { makeWaits } from "./waits.ts";
 
 type ListedRun = typeof RunSummary.Encoded;
 
@@ -26,8 +27,7 @@ const COLUMNS = [
 
 function makeRow(run: ListedRun): Row<ListedRun> {
   const status = element("td");
-  const waits = element("td");
-  waits.className = "lines";
+  const waits = makeWaits();
   const duration = element("td");
   const cost = element("td");
   const costLimit = element("td");
@@ -37,7 +37,7 @@ function makeRow(run: ListedRun): Row<ListedRun> {
       "tr",
       element("td", link(`#/runs/${run.id}`, formatWorkflow(run))),
       status,
-      waits,
+      element("td", waits.element),
       element("td", formatTime(run.createdAt)),
       duration,
       cost,
@@ -45,7 +45,7 @@ function makeRow(run: ListedRun): Row<ListedRun> {
     ),
     update: (current) => {
       setText(status, current.status);
-      setText(waits, formatWaits(current));
+      waits.update(waitsOf(current));
       setText(duration, formatDuration(current.createdAt, current.endedAt));
       setText(cost, formatCost(current));
       setText(costLimit, formatDollars(current.costLimit));

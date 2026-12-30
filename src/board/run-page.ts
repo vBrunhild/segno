@@ -16,8 +16,8 @@ import {
   formatDuration,
   formatJson,
   formatTime,
-  formatWaits,
   formatWorkflow,
+  waitsOf,
 } from "./format.ts";
 import type { Page, PageContext } from "./main.ts";
 import {
@@ -27,6 +27,7 @@ import {
   type Problem,
   type Timeline,
 } from "./timeline.ts";
+import { makeWaits } from "./waits.ts";
 
 type ShownRun = typeof Run.Encoded;
 type Events = ReadonlyArray<typeof SavedRunEvent.Encoded>;
@@ -122,7 +123,11 @@ const jsonSection = (title: string, value: unknown) =>
 const ACTIVITY_COLUMNS = ["What", "State", "Started", "Duration", "Details"];
 
 function makeView(context: PageContext, first: ShownRun) {
+  const waits = makeWaits();
   const facts = makeFacts();
+  facts.set("Status", first.status);
+  facts.add("Waits for", waits.element);
+
   const now = makeSection<Activity>({
     title: "Now",
     columns: ACTIVITY_COLUMNS,
@@ -165,7 +170,10 @@ function makeView(context: PageContext, first: ShownRun) {
         ? `${run.status}, cancel requested`
         : run.status,
     );
-    facts.set("Waits for", formatWaits(run) || "nothing");
+    const current = waitsOf(run);
+    waits.update(
+      current.length === 0 ? [{ text: "nothing", runId: null }] : current,
+    );
     facts.set("Started", formatTime(run.createdAt));
     facts.set("Duration", formatDuration(run.createdAt, run.endedAt));
     facts.set("Cost", formatCost(run));

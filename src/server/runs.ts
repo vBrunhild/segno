@@ -154,8 +154,12 @@ export class Runs extends Context.Service<
           runs.cost_limit AS "costLimit",
           (SELECT coalesce(json_agg(name ORDER BY requested_at, name), '[]') FROM approvals
             WHERE run_id = runs.id AND given_at IS NULL AND runs.ended_at IS NULL) AS "pendingApprovals",
-          runs.status = 'suspended' AND EXISTS (SELECT 1 FROM child_run_waits
-            WHERE parent_id = runs.id AND NOT is_signalled) AS "waitsForChildRun",
+          (SELECT coalesce(json_agg(json_build_object('name', child.name, 'id', child.run_id) ORDER BY child.requested_at, child.name), '[]')
+            FROM child_runs child LEFT JOIN runs child_run ON child_run.id = child.run_id
+            WHERE child.parent_id = runs.id AND runs.status = 'suspended'
+              AND child.refusal IS NULL AND child_run.ended_at IS NULL
+              AND EXISTS (SELECT 1 FROM child_run_waits wait
+                WHERE wait.parent_id = runs.id AND NOT wait.is_signalled AND wait.runs @> to_jsonb(child.name))) AS "awaitedRuns",
           (SELECT coalesce(sum(cost), 0) FROM model_requests WHERE run_id = runs.id) AS cost,
           NOT EXISTS (SELECT 1 FROM model_requests WHERE run_id = runs.id AND cost IS NULL) AS "isCostComplete"`,
         )},

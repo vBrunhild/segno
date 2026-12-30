@@ -113,7 +113,16 @@ export const RunSummary = Schema.Struct({
   /** The approvals that a run in progress waits for, oldest first. */
   pendingApprovals: Schema.Array(Schema.String),
 
-  waitsForChildRun: Schema.Boolean,
+  /** The child runs that a suspended run waits for. Any of them continues it. */
+  awaitedRuns: Schema.Array(
+    Schema.Struct({
+      /** Its name in the parent. */
+      name: Schema.String,
+
+      /** Null until the server starts it. */
+      id: Schema.NullOr(RunId),
+    }),
+  ),
 
   /** When the next timer of a suspended run ends. */
   wakesAt: Schema.NullOr(Schema.DateTimeUtcFromString),

@@ -305,6 +305,48 @@ test("a run that ends moves down and keeps the focus", () =>
     }),
   ));
 
+test("a run links to the child runs that it waits for", () =>
+  withBoard((url) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const parent = yield* submit("First");
+      const child = yield* submit("Second");
+      yield* sql`UPDATE runs SET status = 'suspended' WHERE id = ${parent.id}`;
+      yield* sql`
+        INSERT INTO child_runs (parent_id, name, workflow, input, again, run_id) VALUES
+          (${parent.id}, 'awaited', 'tests/Second', '{}', false, ${child.id}),
+          (${parent.id}, 'not started', 'tests/Second', '{}', false, NULL),
+          (${parent.id}, 'other', 'tests/Second', '{}', false, NULL)
+      `;
+      yield* sql`
+        INSERT INTO child_run_waits (parent_id, name, runs)
+        VALUES (${parent.id}, 'wait', '["awaited", "not started"]')
+      `;
+
+      const view = yield* openBoard(url);
+      const linkOf = `[...document.querySelectorAll('a')].find((link) => link.textContent === 'Run: awaited')`;
+
+      for (const hash of ["#/", `#/runs/${parent.id}`]) {
+        yield* evaluate(view, `location.hash = ${JSON.stringify(hash)}`);
+        yield* waitForText(view, hash === "#/" ? "Runs" : "Input");
+        yield* waitForText(view, "Run: awaited");
+        yield* waitForText(view, "Run: not started");
+
+        expect(
+          yield* evaluate<string>(view, "document.body.innerText"),
+        ).not.toContain("Run: other");
+        expect(yield* evaluate<string>(view, `${linkOf}.hash`)).toBe(
+          `#/runs/${child.id}`,
+        );
+      }
+
+      yield* sql`UPDATE runs SET status = 'succeeded', ended_at = now() WHERE id = ${child.id}`;
+      yield* evaluate(view, `${linkOf}.click()`);
+      yield* waitForText(view, "tests/Second");
+      yield* waitForText(view, "succeeded");
+    }),
+  ));
+
 test("the list shows what a run waits for", () =>
   withBoard((url) =>
     Effect.gen(function* () {

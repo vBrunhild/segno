@@ -36,18 +36,31 @@ export const formatApiKeys = (run: typeof RunSummary.Encoded) =>
     .map(([provider, name]) => `${provider}/${name}`)
     .join(", ");
 
-export function formatWaits(run: typeof RunSummary.Encoded) {
-  const approvals = run.pendingApprovals.map(
-    (approval) => `Approval: ${approval}`,
-  );
-  const isAtLimit = run.endedAt === null && run.cost >= run.costLimit;
+export interface Wait {
+  readonly text: string;
 
-  return [
-    ...approvals,
-    ...(run.waitsForChildRun ? ["A child run"] : []),
+  /** The run that this run waits for. Null for other waits, and until the server starts that run. */
+  readonly runId: string | null;
+}
+
+export function waitsOf(run: typeof RunSummary.Encoded): ReadonlyArray<Wait> {
+  const isAtLimit = run.endedAt === null && run.cost >= run.costLimit;
+  const others = [
     ...(isAtLimit ? ["A higher cost limit"] : []),
     ...(run.wakesAt === null ? [] : [`Timer: ${formatTime(run.wakesAt)}`]),
-  ].join("\n");
+  ];
+
+  return [
+    ...run.pendingApprovals.map((approval) => ({
+      text: `Approval: ${approval}`,
+      runId: null,
+    })),
+    ...run.awaitedRuns.map(({ name, id }) => ({
+      text: `Run: ${name}`,
+      runId: id,
+    })),
+    ...others.map((text) => ({ text, runId: null })),
+  ];
 }
 
 export const formatJson = (value: unknown) =>
